@@ -1,0 +1,28 @@
+import assert from "node:assert/strict";
+import {connect} from "./sqlite.mjs";
+import {bootstrap,ingest,one} from "../worker/store.mjs";
+import {monitor,plan} from "../worker/monitor.mjs";
+const db=connect();
+while(!(await bootstrap(db,true)).ready){}
+const request={action:"request",mode:"discovery",zip:"45150",radius:50,stores:["3844"]};
+assert.equal((await plan(db)).stores.length,19);
+await assert.rejects(monitor(db,{...request,stores:["0000"]}));
+const {run}=await monitor(db,request);
+await assert.rejects(monitor(db,request));
+assert.equal((await monitor(db,{action:"poll",busy:true})).run,null);
+assert.equal((await monitor(db,{action:"poll"})).run.id,run.id);
+assert.equal((await monitor(db,{action:"poll"})).run,null);
+await assert.rejects(monitor(db,{action:"cancel",id:run.id}));
+const row={sku:"0012345678",itemId:"900001112",source:"homedepot_graphql_mediaPriceInventory",store:"3844",observedAt:new Date(Date.now()-2000).toISOString(),price:99,clearance:0.01};
+assert.equal((await ingest(db,[row],"auto",false,"scanner")).observed,1);
+assert.equal((await ingest(db,[row],"auto",false,"scanner")).observed,0);
+assert.equal((await one(db,"select local from store_products where sku=?",row.sku)).local,1);
+await monitor(db,{action:"report",id:run.id,mode:run.mode,state:"complete",rows:1,done:1,discovered:1});
+const status=await monitor(db,{action:"status"});
+assert.equal(status.runs[0].state,"complete");
+assert.equal(status.recent[0].sku,row.sku);
+const next=await monitor(db,request);
+await monitor(db,{action:"cancel",id:next.run.id});
+assert.equal((await monitor(db,{action:"poll"})).run,null);
+console.log("Monitor queue, area, import and discovery passed");
+db.sqlite.close();

@@ -1,0 +1,32 @@
+{
+  "manifest_version": 3,
+  "name": "PennyTool \u2022 MAC Discovery",
+  "version": "6.3.0",
+  "minimum_chrome_version": "116",
+  "description": "Find new Home Depot SKUs, monitor price and clearance changes by ZIP, and send store evidence to your private MAC site.",
+  "permissions": [
+    "alarms",
+    "notifications",
+    "storage",
+    "unlimitedStorage",
+    "tabs",
+    "scripting",
+    "downloads"
+  ],
+  "host_permissions": [
+    "https://www.homedepot.com/*",
+    "https://mac-penny-intelligence-v8.coopdogg67.chatgpt.site/*"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_icon": "icon128.png",
+    "default_popup": "popup.html",
+    "default_title": "PennyTool \u2022 MAC Discovery"
+  },
+  "icons": {
+    "128": "icon128.png"
+  }
+}

@@ -1,0 +1,36 @@
+* { box-sizing: border-box; }
+body { font-family: system-ui, sans-serif; margin: 0; padding: 16px; background: #f6f6f4; color: #1c1c1a; }
+header, main, .tabs, .filters { max-width: 980px; margin: 0 auto; }
+h1 { margin: 0 0 8px; font-size: 28px; }
+.status { font-weight: 700; background: #fff7e6; border: 1px solid #e5c07b; padding: 10px; border-radius: 8px; }
+.meta, .note, .summary { color: #444; margin: 8px 0; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; align-items: center; }
+button { padding: 9px 13px; border: 1px solid #999; border-radius: 8px; background: #fff; cursor: pointer; font-weight: 600; }
+button:hover { background: #f0f0ea; }
+.tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 14px; }
+.tab.active { background: #1c1c1a; color: #fff; }
+.filters { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; background: #fff; border: 1px solid #ddd; border-radius: 8px; padding: 10px; margin-top: 10px; }
+.storeGroup { margin: 18px 0; }
+.storeGroup h2 { font-size: 20px; margin: 0 0 8px; }
+.card { background: #fff; border: 1px solid #ddd; border-radius: 10px; padding: 12px; margin: 8px 0; }
+.cardTop { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.badge { background: #b45309; color: #fff; font-weight: 800; padding: 3px 8px; border-radius: 999px; font-size: 13px; }
+.badge.stage { background: #555; }
+.score { font-weight: 800; }
+.name { font-weight: 700; font-size: 17px; margin: 6px 0; }
+.details { color: #333; line-height: 1.5; }
+.feedback { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.feedback button { padding: 6px 9px; font-size: 13px; }
+.feedback button.on { background: #1c1c1a; color: #fff; }
+.panel { background: #fff; border: 1px solid #ddd; border-radius: 10px; padding: 14px; margin-top: 14px; }
+textarea { width: 100%; font-family: monospace; }
+fieldset { margin: 12px 0; border: 1px solid #ddd; border-radius: 8px; }
+fieldset label { display: block; margin: 8px 0; }
+.storeChecks { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 4px; }
+.runRow { border-bottom: 1px solid #eee; padding: 8px 0; }
+@media print {
+  header .actions, .tabs, .filters, .feedback, .note { display: none; }
+  body { background: #fff; padding: 0; }
+  .card { break-inside: avoid; }
+}
+.banner { background: #fff3e0; border: 1px solid #d97706; color: #7c2d12; font-weight: 600; padding: 10px; border-radius: 8px; margin: 8px 0; }

@@ -1,0 +1,273 @@
+// Integration test for the service worker with mocked Chrome APIs and
+// IndexedDB. Proves baseline suppression, silent refresh, and alert on
+// a genuine change, without a live homedepot.com session.
+import test from "node:test";
+import assert from "node:assert/strict";
+
+// Fake IndexedDB, just enough for db.js.
+const stores = {};
+let dbCreated = false;
+function makeRequest(result) {
+  const req = {};
+  queueMicrotask(() => { req.result = result; if (req.onsuccess) req.onsuccess(); });
+  return req;
+}
+const fakeDb = {
+  objectStoreNames: { contains: name => !!stores[name] },
+  createObjectStore(name, opts) {
+    stores[name] = { opts, rows: new Map(), nextId: 1 };
+    return {};
+  },
+  transaction(names) {
+    const tx = {
+      objectStore(name) {
+        const store = stores[name];
+        return {
+          put(value) {
+            const v = JSON.parse(JSON.stringify(value));
+            let key = v[store.opts.keyPath];
+            if (key == null && store.opts.autoIncrement) {
+              key = store.nextId++;
+              v[store.opts.keyPath] = key;
+            }
+            store.rows.set(key, v);
+            return makeRequest(key);
+          },
+          get(key) {
+            const v = store.rows.get(key);
+            return makeRequest(v ? JSON.parse(JSON.stringify(v)) : undefined);
+          },
+          getAll() {
+            return makeRequest([...store.rows.values()].map(v => JSON.parse(JSON.stringify(v))));
+          },
+          delete(key) {
+            store.rows.delete(key);
+            return makeRequest(undefined);
+          }
+        };
+      },
+      close() {}
+    };
+    setTimeout(() => { if (tx.oncomplete) tx.oncomplete(); }, 0);
+    return tx;
+  },
+  close() {}
+};
+globalThis.indexedDB = {
+  open() {
+    const req = {};
+    queueMicrotask(() => {
+      req.result = fakeDb;
+      if (!dbCreated) {
+        dbCreated = true;
+        if (req.onupgradeneeded) req.onupgradeneeded();
+      }
+      if (req.onsuccess) req.onsuccess();
+    });
+    return req;
+  }
+};
+
+// Mocked Chrome APIs.
+const storageData = {
+  pennytool_v6_settings: {
+    enabledStores: ["3844"], morningLookupCap: 0, deepLookupCap: 0, watchLookupCap: 0,
+    notifications: true, autoDownload: true, macSync: false, concurrency: 4
+  }
+};
+const notifications = [];
+const downloads = [];
+const alarms = new Map();
+const listeners = {};
+let scenarioRows = [];
+let macTab = false, macSignedIn = true, sentBatches = [];
+
+globalThis.chrome = {
+  storage: { local: {
+    async get(keys) {
+      const list = Array.isArray(keys) ? keys : [keys];
+      const out = {};
+      for (const k of list) if (k in storageData) out[k] = storageData[k];
+      return out;
+    },
+    async set(obj) { Object.assign(storageData, obj); },
+    async remove(keys) { for (const k of [].concat(keys)) delete storageData[k]; }
+  } },
+  alarms: {
+    create(name, info) { alarms.set(name, { name, scheduledTime: info.when }); },
+    async clear(name) { alarms.delete(name); },
+    async getAll() { return [...alarms.values()]; },
+    onAlarm: { addListener(fn) { listeners.alarm = fn; } }
+  },
+  tabs: {
+    async query(query) { if (query?.url?.includes("chatgpt.site")) return macTab ? [{id:9,status:"complete",discarded:false}] : []; return [{ id: 1, active: true, status: "complete", discarded: false, windowId: 1 }]; },
+    async create() { return { id: 2, status: "complete", discarded: false }; },
+    async get(id) { return { id, status: "complete", discarded: false, url: id === 9 ? (macSignedIn ? "https://mac-penny-intelligence-v8.coopdogg67.chatgpt.site/" : "https://auth.example/login") : "https://www.homedepot.com/" }; },
+    async update() {},
+    async reload() {}
+  },
+  windows: { async update() {} },
+  notifications: {
+    create(id, opts) { notifications.push({ id, ...opts }); },
+    clear() {},
+    onClicked: { addListener(fn) { listeners.notification = fn; } }
+  },
+  downloads: { async download(opts) { downloads.push(opts); return 1; } },
+  action: {
+    async setBadgeText() {},
+    async setBadgeBackgroundColor() {},
+    onClicked: { addListener() {} }
+  },
+  runtime: {
+    getURL: path => "chrome-extension://test/" + path,
+    getPlatformInfo(cb) { cb({}); },
+    onInstalled: { addListener(fn) { listeners.installed = fn; } },
+    onStartup: { addListener(fn) { listeners.startup = fn; } },
+    onMessage: { addListener(fn) { listeners.message = fn; } }
+  },
+  scripting: {
+    async executeScript({ func, target, args }) {
+      if (target?.tabId === 9) { sentBatches.push(args[0]); return [{result:{ok:true,data:{observed:args[0].length,added:0,issues:[]}}}]; }
+      const src = String(func);
+      if (src.includes("signInVisible")) return [{ result: { signInVisible: false, accountVisible: true } }];
+      if (src.includes("mediaPriceInventory")) {
+        return [{ result: { rows: scenarioRows, useRich: true,
+          stats: { priceChunks: 120, priceChunksOk: 120, priceChunksHttpOk: 120, blocked: "", failedChunks: 0 } } }];
+      }
+      if (src.includes("searchModel")) return [{ result: { out: [], blocked: "" } }];
+      return [{ result: "" }];
+    }
+  }
+};
+
+const { syncMac } = await import("../background.js");
+const { dbGetAll } = await import("../db.js");
+
+function sendMessage(msg) {
+  return new Promise(resolve => listeners.message(msg, {}, resolve));
+}
+async function waitForRuns(count) {
+  for (let i = 0; i < 200; i++) {
+    const runs = await dbGetAll("runs");
+    if (runs.length >= count) return runs;
+    await new Promise(r => setTimeout(r, 25));
+  }
+  throw new Error("timed out waiting for " + count + " runs");
+}
+
+const pennyRow = { store: "3844", sku: "1010206761", itemId: "123456789", name: "Moen Doherty Faucet",
+  price: 135.38, clearance: null, status: "CLEARANCE", penny: true, aisle: "37/014",
+  stockQty: 2, pickupQty: 2, stockSource: "pickup_anchor", availability: "in_stock",
+  deliveryFulfillable: true, pickupFulfillable: true,
+  observedAt: new Date().toISOString(), source: "test" };
+
+test("baseline first scan records finds with no alert, refresh stays silent, cent upgrade alerts", async () => {
+  scenarioRows = [pennyRow];
+  let res = await sendMessage({ action: "runNow", type: "morning" });
+  assert.equal(res.ok, true);
+  let runs = await waitForRuns(1);
+  assert.equal(runs[0].status, "finished");
+  assert.equal(runs[0].findsCount, 0);
+  assert.equal(runs[0].baselineFindsCount, 1);
+  assert.equal(notifications.length, 0);
+  assert.equal(downloads.length, 0);
+  let finds = await dbGetAll("finds");
+  assert.equal(finds.length, 1);
+  assert.equal(finds[0].baseline, true);
+  assert.equal(finds[0].seen, true);
+
+  // Same penny fingerprint again: refreshed row, no alert, no new find.
+  res = await sendMessage({ action: "runNow", type: "morning" });
+  assert.equal(res.ok, true);
+  runs = await waitForRuns(2);
+  assert.equal(runs.length, 2);
+  finds = await dbGetAll("finds");
+  assert.equal(finds.length, 1);
+  assert.equal(notifications.length, 0);
+
+  // Penny fingerprint becomes 1 cent reported: genuinely new, alerts.
+  scenarioRows = [{ ...pennyRow, penny: false, clearance: 0.01, observedAt: new Date().toISOString() }];
+  res = await sendMessage({ action: "runNow", type: "morning" });
+  assert.equal(res.ok, true);
+  runs = await waitForRuns(3);
+  finds = await dbGetAll("finds");
+  assert.equal(finds.length, 2);
+  assert.equal(finds[1].transition, "new_cent");
+  assert.equal(finds[1].seen, false);
+  assert.equal(notifications.length, 1);
+  assert.match(notifications[0].title, /1 new one-cent listing/);
+  assert.equal(downloads.length, 1);
+  assert.match(downloads[0].filename, /^penny_new_morning_\d{8}-\d{6}\.csv$/);
+});
+
+test("scheduled alarm never overwrites a blocked checkpoint", async () => {
+  storageData.pennytool_v6_checkpoint = {
+    id: "run-blocked", type: "deep", trigger: "alarm", scope: "full",
+    startedAt: new Date().toISOString(), stores: ["3844"], completedStores: [],
+    skus: ["1010206761"], skuCount: 1, status: "blocked", findsCount: 0,
+    heartbeat: new Date().toISOString()
+  };
+  const runsBefore = (await dbGetAll("runs")).length;
+  await listeners.alarm({ name: "morning" });
+  assert.equal(storageData.pennytool_v6_checkpoint.id, "run-blocked");
+  assert.equal(storageData.pennytool_v6_checkpoint.status, "blocked");
+  assert.equal((await dbGetAll("runs")).length, runsBefore);
+  const res = await sendMessage({ action: "runNow", type: "watch" });
+  assert.equal(res.ok, false);
+  assert.equal(res.reason, "checkpoint exists");
+  const cleared = await sendMessage({ action: "clearCheckpoint" });
+  assert.equal(cleared.ok, true);
+  assert.equal(storageData.pennytool_v6_checkpoint, undefined);
+});
+
+
+test("MAC sync transfers saved rows and blocks signed-out site tabs", async () => {
+  macTab = true; macSignedIn = true; sentBatches = [];
+  let result = await syncMac(false);
+  assert.equal(result.ok,true);
+  assert.equal(result.processed,1);
+  assert.equal(sentBatches.length,1);
+  assert.equal(sentBatches[0][0].sku,pennyRow.sku);
+  assert.equal(sentBatches[0][0].observedAt,scenarioRows[0].observedAt);
+  assert.equal(storageData.pennytool_v6_mac_sync.state,'done');
+  macSignedIn = false; sentBatches = [];
+  result = await syncMac(false);
+  assert.equal(result.ok,false);
+  assert.match(result.reason,/sign in/i);
+  assert.equal(sentBatches.length,0);
+  assert.equal(storageData.pennytool_v6_mac_sync.state,'error');
+});
+
+test("Phone request brings new product into the same scan and sends catalog and observations",async()=>{
+ macSignedIn=true;macTab=true;
+ const old=chrome.scripting.executeScript;
+ storageData.pennytool_v6_settings={macSync:true,remoteScans:true,areaMode:"site",morningLookupCap:6,autoDownload:false,notifications:false};
+ let completed=false,scanned=false,synced=false;
+ const sku="1000012345",itemId="345000001";
+ chrome.scripting.executeScript=async opts=>{
+   const {target,func,args}=opts;
+   if(target.tabId===9){
+     let data={};
+     if(args[0]==="monitor-plan")data={version:1,zip:"45150",radius:50,stores:[{id:"3844",name:"Milford"}],catalog:[],targets:[],pending:[]};
+     else if(args[0]==="monitor"){
+       if(args[1].action==="poll")data={run:{id:"qa-unique",mode:"discovery",scope:["3844"],zip:"45150",radius:50}};
+       if(args[1].state==="partial"||args[1].state==="complete")completed=true;
+     }else{
+       synced=args[0].some(r=>r.sku===sku&&!r.store)&&args[0].some(r=>r.sku===sku&&r.store==="3844");
+       data={added:1,observed:1,issues:[]};
+     }
+     return [{result:{ok:true,data}}];
+   }
+   if(String(func).includes("searchModel"))return [{result:{out:[{sku:"lights",products:[{storeSku:sku,itemId,name:"Fixture"}]}]}}];
+   if(String(func).includes("mediaPriceInventory")){
+     scanned=args[1].includes(sku)&&args[2][sku]===itemId;
+     scenarioRows=[{...pennyRow,sku,itemId}];
+   }
+   return old(opts);
+ };
+ try{
+   await listeners.alarm({name:"mac-requests"});
+   for(let i=0;i<120&&!completed;i++)await new Promise(r=>setTimeout(r,20));
+   assert.ok(scanned);assert.ok(synced);assert.ok(completed);
+ }finally{chrome.scripting.executeScript=old;}
+});

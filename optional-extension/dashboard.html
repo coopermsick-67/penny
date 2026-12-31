@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PennyTool 6.3 · Discovery</title>
+<link rel="stylesheet" href="dashboard.css">
+</head>
+<body>
+<header>
+  <h1>PennyTool 6.3 · Discovery</h1>
+  <div id="status" class="status">Loading status...</div>
+  <div id="meta" class="meta"></div>
+  <div id="banner" class="banner" hidden></div>
+  <div class="actions">
+    <button id="discoverNow">Discover new SKUs</button>
+<button id="runWatch">Run watchlist now</button>
+    <button id="runMorning">Run morning scan now</button>
+    <button id="runDeep">Run deep scan now</button>
+    <button id="pauseBtn">Pause</button>
+    <button id="resumeBtn">Resume</button>
+    <button id="clearCheckpointBtn" hidden>Clear checkpoint</button>
+    <button id="syncMacBtn">Sync recent results to MAC</button>
+    <button id="syncMacAllBtn">Sync all saved results</button>
+    <a href="https://mac-penny-intelligence-v8.coopdogg67.chatgpt.site/" target="_blank" rel="noreferrer">Open MAC website</a>
+  </div>
+  <div id="macSyncStatus" class="meta"></div>
+  <p class="note">Fingerprint is not register proof. Scan decides. Keep Chrome open and signed in to homedepot.com for scheduled scans.</p>
+</header>
+
+<nav class="tabs">
+  <button data-view="today" class="tab active">Leads</button>
+  <button data-view="new" class="tab">Last scan</button>
+  <button data-view="review" class="tab">Review</button>
+  <button data-view="runs" class="tab">Runs</button>
+  <button data-view="import" class="tab">Import SKUs</button>
+  <button data-view="settings" class="tab">Settings</button>
+</nav>
+
+<section id="filters" class="filters">
+  <label><input type="checkbox" id="fPenny"> Penny only</label>
+  <label><input type="checkbox" id="fFifty"> $50+ under $2</label>
+  <label><input type="checkbox" id="fFaucet"> Faucets</label>
+  <label><input type="checkbox" id="fLight"> Lights</label>
+  <label><input type="checkbox" id="fFresh"> Fresh 48h only</label>
+  <label>Store <select id="fStore"><option value="">All stores</option></select></label>
+  <label>Search <input id="fSearch" type="search" placeholder="SKU or name"></label>
+  <button id="exportCsv">Export CSV</button>
+  <button id="copyList">Copy list</button>
+  <button id="printList">Print list</button>
+</section>
+
+<main>
+  <div id="summary" class="summary"></div>
+  <div id="list"></div>
+
+  <section id="runsView" class="panel" hidden>
+    <h2>Run history</h2>
+    <div id="runsList"></div>
+  </section>
+
+  <section id="importView" class="panel" hidden>
+    <h2>Import SKUs</h2>
+    <p>Paste SKUs, one per line, or sku,itemId per line. Dashes like 1014-896-259 auto-clean. Duplicates are removed and merged into the catalog permanently.</p>
+    <p>Discovery rotates through seasonal and clearance searches. Only six or ten digit SKUs with exact nine digit Internet numbers can be priced. A product match alone is not a discount.</p>
+    <textarea id="importText" rows="8" placeholder="Paste SKUs here"></textarea>
+    <div class="actions">
+      <label>Or file <input type="file" id="importFile" accept=".txt,.csv,text/plain,text/csv"></label>
+      <button id="importBtn">Import and merge</button>
+    </div>
+    <div id="importResult" class="summary"></div>
+  </section>
+
+  <section id="settingsView" class="panel" hidden>
+    <h2>Settings</h2>
+    <form id="settingsForm">
+      <fieldset>
+        <legend>Search area and discovery</legend>
+<label>Store selection <select name="areaMode"><option value="site">Saved MAC area</option><option value="zip">Local ZIP</option><option value="manual">Checked stores below</option></select></label>
+<label>Local ZIP <input name="zip" pattern="[0-9]{5}" maxlength="5"></label>
+<label>Local miles <select name="radius"><option>5</option><option>10</option><option>15</option><option>25</option><option>35</option><option>50</option><option>75</option><option>100</option></select></label>
+<label><input type="checkbox" name="discovery"> Learn new SKUs during discovery, morning and deep scans</label>
+<label>Extra search terms, separated by commas <textarea name="topics" maxlength="800"></textarea></label>
+<label><input type="checkbox" name="remoteScans"> Accept private MAC scan requests for the requested stores while MAC is open and sync is enabled</label>
+<p>Local and scheduled scans follow your selected area. Site mode uses the last saved plan if disconnected. Manual presets below cover Milford only.</p>
+        <div class="actions">
+          <button type="button" id="preset50">Milford · 19 stores</button>
+          <button type="button" id="preset25">Nearest 13 stores preset</button>
+        </div>
+        <div id="storeChecks" class="storeChecks"></div>
+      </fieldset>
+      <fieldset>
+        <legend>Schedules, local PC time. Set the PC clock to Eastern for the times below.</legend>
+        <label><input type="checkbox" name="deepSunEnabled"> Sunday deep scan <input type="time" name="deepSunTime"></label>
+        <label><input type="checkbox" name="deepMonEnabled"> Monday deep scan <input type="time" name="deepMonTime"></label>
+        <label><input type="checkbox" name="morningEnabled"> Daily morning scan <input type="time" name="morningTime"></label>
+        <label>Morning scope
+          <select name="morningScope">
+            <option value="full">Full catalog</option>
+            <option value="hot">Hot watchlist only</option>
+          </select>
+        </label>
+        <label><input type="checkbox" name="watchEnabled"> Daytime watchlist scans</label>
+        <label>Watch start <input type="time" name="watchStart"></label>
+        <label>Watch end <input type="time" name="watchEnd"></label>
+        <label>Every hours <input type="number" name="watchEveryHours" min="1" max="12" step="1"></label>
+        <label>Watchlist cap SKUs <input type="number" name="watchCap" min="50" max="3000" step="50"></label>
+      </fieldset>
+      <fieldset>
+        <legend>Scan behavior</legend>
+        <label>Speed
+          <select name="concurrency">
+            <option value="2">Safe, 2 at once</option>
+            <option value="4">Balanced, 4 at once</option>
+            <option value="6">Fast, 6 at once</option>
+          </select>
+        </label>
+        <label>Deep scan itemId lookup cap <input type="number" name="deepLookupCap" min="0" max="5000" step="100"></label>
+        <label>Morning lookup cap <input type="number" name="morningLookupCap" min="0" max="5000" step="100"></label>
+        <label>Watch lookup cap <input type="number" name="watchLookupCap" min="0" max="5000" step="100"></label>
+        <label><input type="checkbox" name="deepAisleUnmapped"> Deep scan aisle/bay for unmapped SKUs, slower</label>
+        <label><input type="checkbox" name="morningAisleUnmapped"> Morning aisle/bay for unmapped SKUs</label>
+        <label><input type="checkbox" name="watchAisleUnmapped"> Watch aisle/bay for unmapped SKUs</label>
+        <label><input type="checkbox" name="requireSignIn"> Stop if the Home Depot tab looks signed out</label>
+      </fieldset>
+      <fieldset>
+        <legend>Alerts and MAC website</legend>
+        <label><input type="checkbox" name="macSync"> Automatically send recent scanner results to my private MAC website after scans</label>
+        <p>Sync needs this Chrome profile signed in to MAC. Recent means the past 48 hours. Your Home Depot cookies stay in Chrome. An unfinished sync can be retried from the dashboard.</p>
+        <label><input type="checkbox" name="notifications"> Notifications on genuinely new finds only</label>
+        <label><input type="checkbox" name="autoDownload"> Auto-download new-finds CSV after a run with new items</label>
+        
+      </fieldset>
+      <button type="submit">Save settings</button>
+      <span id="settingsResult"></span>
+    </form>
+  </section>
+</main>
+
+<script type="module" src="dashboard.js"></script>
+</body>
+</html>

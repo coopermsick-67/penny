@@ -1,0 +1,27 @@
+{
+  "version": "7",
+  "dialect": "sqlite",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "6",
+      "when": 1798703962056,
+      "tag": "0000_bored_lyja",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1798733703314,
+      "tag": "0001_slim_the_executioner",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1798735814712,
+      "tag": "0002_sleepy_molly_hayes",
+      "breakpoints": true
+    }
+  ]
+}
