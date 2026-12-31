@@ -55,14 +55,14 @@ export function productRows(products,requested,store,observedAt){
   }
   return rows;
 }
-export async function cloudScan(db){
+export async function cloudScan(db,env={}){
   const now=Date.now(),prefs=await config(db);
   const {stores}=await locate(db,prefs.zip,prefs.radius);
   const lock=await one(db,`INSERT INTO preferences(key,value) VALUES('cloudLookupLock',?)
     ON CONFLICT(key) DO UPDATE SET value=excluded.value WHERE CAST(value AS INTEGER)<=? RETURNING value`,String(now+15*60000),now);
   if(!lock)return {...await cloudStatus(db),cooldown:true};
   const old=await read(db);
-  const result={parserV2:true,at:now,zip:prefs.zip,radius:prefs.radius,stores:stores.length,checked:0,rows:0,prices:0,flags:0,added:0,issues:[],cursor:old?.cursor||0,hold:old?.hold||0,listAt:old?.listAt||0};
+  const result={parserV2:true,at:now,zip:prefs.zip,radius:prefs.radius,stores:stores.length,checked:0,rows:0,prices:0,exact:0,feedConfigured:!!env.MAC_FEED_URL,flags:0,added:0,issues:[],cursor:old?.cursor||0,hold:old?.hold||0,listAt:old?.listAt||0};
   if(now-result.listAt>=6*H || !old?.parserV2){
     result.listAt=now;
     try{
@@ -94,21 +94,8 @@ export async function cloudScan(db){
       attempted++;
       result.attempted=attempted;
       try{
-        const response=await fetch("https://apionline.homedepot.com/federation-gateway/graphql?opname=mediaPriceInventory",{
-          method:"POST",headers:{"Content-Type":"application/json","x-experience-name":"general-merchandise"},redirect:"error",signal:AbortSignal.timeout(6000),
-          body:JSON.stringify({operationName:"mediaPriceInventory",query:QUERY,variables:{storeId:store,itemIds:items.map(x=>x.internet)}})});
-        if([401,403,429].includes(response.status))result.hold=now+24*H;
-        if(!response.ok)throw Error("HTTP "+response.status);
-        const data=await response.json();
-        const products=data.data?.products;
-        const errors=data.errors||[];
-        const invalid=new Set(errors.filter(e=>e?.path?.[0]==="products" && Number.isInteger(e.path[1])).map(e=>e.path[1]));
-        if(!Array.isArray(products)||errors.some(e=>e?.path?.[0]!=="products"||!Number.isInteger(e.path?.[1]))){
-          const msg=String(data.errors?.[0]?.message||"");
-          if(/forbidden|access denied|unauthori|rate limit|authenticat/i.test(msg)) result.hold=now+24*H;
-          const reason=result.hold>now?"Store access unavailable":/cannot query|validat|argument|field/i.test(msg)?"Unsupported product fields":/experience|header/i.test(msg)?"Product source requires client configuration":"No usable inventory response";
-          throw Error(reason);
-        }
+        const {products,invalid,partial}=await lookupStore(store,items,result);
+        if(partial)result.issues.push("Store #"+store+" · Partial response, using complete records only");
         const rows=productRows(products.filter((p,i)=>!invalid.has(i)),items,store,new Date().toISOString());
         if(invalid.size)result.issues.push("Store #"+store+" · "+invalid.size+" incomplete products excluded");
         if(rows.length){
@@ -117,15 +104,124 @@ export async function cloudScan(db){
           result.rows+=saved.observed;
           result.prices+=good.filter(x=>x.clearance>0).length;
           result.flags+=good.filter(x=>x.penny).length;
+          if(saved.observed) result.checked++;
+        }else if(!invalid.size){
+          result.issues.push("Store #"+store+" · No matching prices returned");
         }
-        result.checked++;
-      }catch(e){result.issues.push("Store #"+store+" · "+String(e.message).slice(0,85));break}
+      }catch(e){
+        result.issues.push("Store #"+store+" · "+String(e.message).slice(0,180));
+        if(result.hold>now||result.stop||result.issues.length>=3)break;
+      }
     }
     result.next=(start+attempted)%stores.length;
     if(start+attempted>=stores.length || (!result.checked && !result.hold))result.cursor++;
   }else result.issues.push("No mapped items or stores");
+  if(result.checked && !result.hold && !result.stop && Date.now()-now<15000){
+    try{const mapping=await mapNext(db);if(mapping.mapped)result.mapped=1;
+      if(mapping.http)result.issues.push("SKU lookup unavailable · HTTP "+mapping.http);
+      result.hold=Math.max(result.hold,(await read(db))?.hold||0);
+    }catch{result.issues.push("SKU lookup unavailable")}
+  }
+  if(env.MAC_FEED_URL){
+    try{await readFeed(db,env,result,stores)}
+    catch{result.issues.push("Backup price feed unavailable or invalid")}
+  }
+  result.exact=(await one(db,`SELECT count(*) n FROM store_products
+    WHERE local=1 AND issue IS NULL AND at>=? AND at<=? AND store IN (SELECT value FROM json_each(?))`,Date.now()-24*H,Date.now(),area)).n;
   if(!result.attempted)result.next=old?.next||0;
   await q(db,"INSERT INTO preferences(key,value) VALUES('cloudReport',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",JSON.stringify(result)).run();
   return cloudStatus(db);
 }
-const QUERY = `query mediaPriceInventory($itemIds:[String!]!,$storeId:String!){products(itemIds:$itemIds){itemId identifiers{productLabel storeSkuNumber} pricing(storeId:$storeId){value clearance{value}} fulfillment(storeId:$storeId){anchorStoreStatusType fulfillmentOptions{type fulfillable}}}}`;
+const BASIC = `query mediaPriceInventory($itemIds:[String!]!,$storeId:String!){products(itemIds:$itemIds){itemId identifiers{productLabel storeSkuNumber} pricing(storeId:$storeId){value clearance{value}} fulfillment(storeId:$storeId){anchorStoreStatusType fulfillmentOptions{type fulfillable}}}}`;
+
+const QUERY = `query mediaPriceInventory($itemIds:[String!]!,$storeId:String!){products(itemIds:$itemIds){itemId identifiers{productLabel storeSkuNumber} pricing(storeId:$storeId){value clearance{value}} fulfillment(storeId:$storeId){anchorStoreStatusType fulfillmentOptions{type fulfillable services{type locations{isAnchor locationId type inventory{quantity isInStock isOutOfStock isLimitedQuantity isUnavailable maxAllowedBopisQty} storeName}}}}}}`;
+function requestPrices(store,items,query=QUERY){
+  return fetch("https://apionline.homedepot.com/federation-gateway/graphql?opname=mediaPriceInventory",{
+    method:"POST",headers:{"Content-Type":"application/json","x-experience-name":"general-merchandise"},
+    redirect:"error",signal:AbortSignal.timeout(6000),
+    body:JSON.stringify({operationName:"mediaPriceInventory",variables:{itemIds:items.map(x=>x.internet),storeId:store},query})});
+}
+function diagnosis(data){
+  const error=errorsOf(data)[0];
+  const message=String(error?.message||error?.description||data?.message||(typeof error==="string"?error:"")||"").replace(/https?:\/\/\S+|[A-Za-z0-9._=-]{18,}/g,"…").slice(0,145);
+  return {fields:Object.keys(data||{}).slice(0,6),errorFields:Object.keys(error||{}).slice(0,8),code:String(error?.extensions?.code||error?.code||error?.status||"").slice(0,50),message};
+}
+export async function mapNext(db){
+  const now=Date.now(),old=await read(db);
+  if(old?.hold>now)return {paused:true};
+  const prefs=await config(db),{stores}=await locate(db,prefs.zip,prefs.radius);
+  const store=stores[0]?.store;
+  if(!store)return {error:"No nearby store"};
+  const rows=await all(db,`SELECT p.sku FROM products p LEFT JOIN discovery_history h ON h.sku=p.sku AND h.kind='national'
+    WHERE nullif(p.internet,'') IS NULL ORDER BY h.at DESC,p.sku LIMIT 4000`);
+  if(!rows.length)return {complete:true};
+  const lock=await one(db,`INSERT INTO preferences(key,value) VALUES('mappingLock',?)
+    ON CONFLICT(key) DO UPDATE SET value=excluded.value WHERE CAST(value AS INTEGER)<=? RETURNING value`,String(now+3600000),now);
+  if(!lock)return {cooldown:true};
+  const pos=await one(db,`INSERT INTO preferences(key,value) VALUES('mappingPosition','0')
+    ON CONFLICT(key) DO UPDATE SET value=CAST(value AS INTEGER)+1 RETURNING value`);
+  const {sku}=rows[Number(pos.value)%rows.length];
+  const query=`query searchModel($keyword:String,$storeId:String,$pageSize:Int,$startIndex:Int,$storefilter:StoreFilter=ALL,$channel:Channel=DESKTOP){searchModel(keyword:$keyword,storeId:$storeId,storefilter:$storefilter,channel:$channel){products(pageSize:$pageSize,startIndex:$startIndex){itemId identifiers{storeSkuNumber productLabel canonicalUrl}}}}`;
+  const response=await fetch("https://apionline.homedepot.com/federation-gateway/graphql?opname=searchModel",{
+    method:"POST",redirect:"error",signal:AbortSignal.timeout(6000),
+    headers:{"Content-Type":"application/json","x-experience-name":"search-desktop"},
+    body:JSON.stringify({operationName:"searchModel",variables:{keyword:sku,storeId:store,pageSize:24,startIndex:0,storefilter:"ALL",channel:"DESKTOP"},query})});
+  const data=await response.json().catch(()=>null),info=diagnosis(data);
+  if([401,403,429].includes(response.status)||/forbidden|access denied|unauthori|rate limit|authenticat/i.test(info.message))
+    await q(db,"UPDATE preferences SET value=json_set(value,'$.hold',?) WHERE key='cloudReport'",now+24*H).run();
+  const products=data?.data?.searchModel?.products;
+  if(!response.ok||response.status===206||errorsOf(data).length||!Array.isArray(products))return {http:response.status};
+  const exact=products.filter(x=>String(x?.identifiers?.storeSkuNumber)===sku&&/^\d{9}$/.test(x.itemId));
+  if(exact.length!==1)return {sku,mapped:false};
+  const item=exact[0];
+  const saved=await ingest(db,[{sku,itemId:item.itemId,name:item.identifiers.productLabel,source:"PennyScope SKU lookup"}],"auto",false,"cloud");
+  return {sku,mapped:!saved.issues.length};
+}
+
+function errorsOf(data){
+  return [data?.errors,data?.error].flat().filter(Boolean);
+}
+async function lookupStore(store,items,result){
+  for(const query of [QUERY,BASIC]){
+    const response=await requestPrices(store,items,query);
+    const data=await response.json().catch(()=>null);
+    const {code,message}=diagnosis(data);
+    const reason=code+" "+message;
+    const errors=errorsOf(data),products=data?.data?.products;
+    const globalError=errors.some(e=>e?.path?.[0]!=="products"||!Number.isInteger(e.path[1])||e.path[1]<0||e.path[1]>=products?.length);
+    if([401,403,429].includes(response.status)||/forbidden|access denied|unauthori|rate.limit|authenticat|blocked|too many requests/i.test(reason)){
+      result.hold=Date.now()+24*H;
+      throw Error("Store access restricted (HTTP "+response.status+"). Paused for 24 hours.");
+    }
+    if(query===QUERY && [200,400].includes(response.status) && /cannot query field|unknown field|validation.failed/i.test(reason))continue;
+    if(!response.ok||!Array.isArray(products)||globalError||response.status===206&&!errors.length){
+      if(response.status===206||globalError||!response.ok)result.stop=true;
+      throw Error(["HTTP "+response.status,code,message||"No usable product data"].filter(Boolean).join(" · "));
+    }
+    return {products,invalid:new Set(errors.map(e=>e.path[1])),partial:response.status===206};
+  }
+}
+async function readFeed(db,env,result,stores){
+  const url=new URL(env.MAC_FEED_URL);
+  if(url.protocol!=="https:"||url.username||url.password)throw Error();
+  const res=await fetch(url,{headers:env.MAC_FEED_TOKEN?{Authorization:"Bearer "+env.MAC_FEED_TOKEN}:{},redirect:"error",signal:AbortSignal.timeout(8000)});
+  result.feedRows=0;
+  if(res.status===304)return;
+  if(res.status!==200||Number(res.headers.get("content-length"))>4000000)throw Error();
+  const bytes=await res.arrayBuffer();
+  if(bytes.byteLength>4000000)throw Error();
+  const {rows}=JSON.parse(new TextDecoder().decode(bytes));
+  if(!Array.isArray(rows)||rows.length>2000)throw Error();
+  const area=new Set(stores.map(s=>s.store)),now=Date.now();
+  const recent=rows.filter(r=>{
+    const at=Date.parse(r?.observedAt);
+    return area.has(String(r?.store).padStart(4,"0"))&&r?.sku&&r.source&&Number(r.localPrice)>0&&at<=now&&at>=now-24*H;
+  });
+  for(let i=0;i<recent.length;i+=80){
+    const saved=await ingest(db,recent.slice(i,i+80),"auto",true,"feed");
+    result.feedRows+=saved.observed;
+    result.rows+=saved.observed;
+    result.added+=saved.added;
+    if(saved.issues.length)result.issues.push(saved.issues.length+" feed records rejected at offset "+i);
+  }
+}

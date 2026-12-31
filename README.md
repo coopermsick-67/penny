@@ -25,5 +25,5 @@ The hosted task requests POST /api/cloud-scan with an empty JSON object and read
 Run tests inside website with Bash.
 
 ```bash
-for suite in cloud continuous monitor v81 checks pilot; do node "tests/$suite.mjs" || exit 1; done
+for suite in cloud-live cloud continuous monitor v81 checks pilot; do node "tests/$suite.mjs" || exit 1; done
 ```

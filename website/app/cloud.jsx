@@ -18,9 +18,11 @@ export default function Cloud({d,open,reload}){
   <p>Hourly checks · Saved ZIP {d.settings.zip} · {d.settings.radius} mi · {d.stores.length} nearby stores. Each scan requests a rotating sample of up to 12 products per store, up to 20 stores per run.</p>
   {error&&<p role="alert" className="warn">{error}</p>}
   {r?<><small>Last attempt · {ago(r.at)} · ZIP {r.zip} · {r.radius} miles · {r.attempted??r.checked} stores attempted</small>
-   <div className="fields">{[["Stores responding",r.checked+" / "+r.stores],["New observations",num(r.rows)],["Clearance amounts",num(r.prices)],["Penny flags",num(r.flags)]].map(([k,v])=><div key={k}><small>{k}</small><strong>{v}</strong></div>)}</div>
+   <div className="fields">{[["Stores with new direct data",r.checked+" / "+r.stores],["New observations",num(r.rows)],["Exact $0.01 · 24h at scan",r.exact==null?"—":num(r.exact)],["New scan flags",num(r.flags)]].map(([k,v])=><div key={k}><small>{k}</small><strong>{v}</strong></div>)}</div>
+   {r.feedConfigured!=null&&<small>{r.feedConfigured?"Backup feed · "+num(r.feedRows||0)+" new observations":"No backup store price feed connected"}</small>}
+   {r.hold>Date.now()&&<p className="warn">Store lookup paused until {new Date(r.hold).toLocaleString()}.</p>}
    {r.issues.map(x=><p className="warn" key={x}>{x}</p>)}
-   {!r.rows&&<p>No new local observations from this scan. Saved prices and national reports may still be visible.</p>}</>:<small>{data?"No cloud scan recorded yet.":"Checking sources…"}</small>}
+   {!r.rows&&<p>No new local observations from this scan. Local availability is unknown. Saved prices and national reports may still be visible.</p>}</>:<small>{data?"No cloud scan recorded yet.":"Checking sources…"}</small>}
   <div className="between wrap"><h3>National penny reports</h3><a href="https://pennypinchinmom.com/home-depot-penny-list/" target="_blank" rel="noreferrer">Source</a></div>
   <small>These reports do not establish local price or stock. Select a SKU to review a matching local signal from the past 24 hours, or check the nearest store.</small>
   {data?.leads.slice(0,limit).map(v=><button key={v.sku} className="line left" disabled={!d.stores.length} onClick={()=>open(v.sku,v.matchedStore||d.stores[0].store)}><span className="grow">{v.name||"Store SKU "+v.sku}<small>{v.matchedStore?"Local signal #"+v.matchedStore+" · ":""}SKU {v.sku} · Reported {new Date(v.at).toISOString().slice(0,10)}</small></span></button>)}
