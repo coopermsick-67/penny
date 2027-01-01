@@ -1,3 +1,4 @@
+import { syncCommunity } from "./community.mjs";
 import {
   all,
   one,
@@ -113,6 +114,7 @@ export async function handle(req, env) {
     if (route === "snapshot") return json({ ...(await snapshot(db, args)), feedConfigured: !!env.MAC_FEED_URL });
     if (route === "cloud-status") return json(await cloudStatus(db));
     if (route === "cloud-scan") return json(await cloudScan(db,env));
+    if (route === "community-scan") return json(await syncCommunity(db));
     if (route === "cloud-list") return json({added:await addNational(db,args.items)});
     if (route === "monitor-plan") return json(await plan(db,args));
     if (route === "monitor") return json(await monitor(db,args));

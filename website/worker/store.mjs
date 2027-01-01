@@ -172,17 +172,17 @@ export async function recentPrices(db, stores, now) {
     FROM verifications WHERE store IN (SELECT value FROM json_each(?))
       AND at BETWEEN ? AND ? AND outcome IN ('cent','bought','other','wrong')
   ), priced AS (
-    SELECT a.store,a.sku FROM store_products a
+    SELECT a.store,a.sku,a.local cents,a.at observed,0 verified FROM store_products a
     LEFT JOIN checks c ON c.store=a.store AND c.sku=a.sku AND c.rn=1
     WHERE a.store IN (SELECT value FROM json_each(?)) AND a.at BETWEEN ? AND ?
       AND a.local>0 AND a.issue IS NULL AND (c.at IS NULL OR c.at<a.at)
     UNION
-    SELECT c.store,c.sku FROM checks c
+    SELECT c.store,c.sku,CASE WHEN c.outcome IN ('bought','cent') THEN 1 ELSE c.price END cents,c.at observed,1 verified FROM checks c
     LEFT JOIN store_products a ON a.store=c.store AND a.sku=c.sku
     WHERE c.rn=1 AND c.outcome IN ('cent','bought','other')
       AND (c.outcome!='other' OR c.price>1)
       AND (a.at IS NULL OR c.at>=a.at)
-  ) SELECT store,sku FROM priced`, scope, now-DAY, now, scope, now-DAY, now);
+  ) SELECT store,sku,cents,observed,verified FROM priced`, scope, now-DAY, now, scope, now-DAY, now);
 }
 export async function snapshot(db, args) {
   const settings = await config(db);
@@ -822,7 +822,7 @@ export async function ingest(
                 ? "MAC Clearance Intelligence"
                 : channel === "feed"
                   ? "Authorized price feed"
-                  : channel === "cloud" ? "PennyScope store lookup" : channel === "national" ? "National SKU reports" : channel === "scanner" ? "PennyTool desktop sync" : "Owner imports",
+                  : channel === "community" ? "Penny Recon reports" : channel === "cloud" ? "PennyScope store lookup" : channel === "national" ? "National SKU reports" : channel === "scanner" ? "PennyTool desktop sync" : "Owner imports",
             kind: channel,
             lastOk: at,
             lastTry: at,

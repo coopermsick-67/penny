@@ -741,11 +741,11 @@ export default function App() {
     case 0:
       content = (
         <>
-          <Cloud d={d} open={open} reload={()=>load()}/>
+          <Cloud key={d.settings.zip+"/"+d.settings.radius} d={d} open={open} reload={()=>load()}/>
           <details className="panel pad"><summary>Optional desktop scanner</summary><Discovery key={d.settings.zip+"-"+d.settings.radius} d={d} open={open} reload={()=>load()} gps={!!coords.current} area={area}/></details>
           <section className="panel pad stack" aria-label="Price coverage">
             <div className="between wrap">
-              <div><h2>Price coverage</h2><small>{d.feedConfigured ? "A price feed is configured. Check its status in Data Sources." : "Includes saved evidence from all sources. Check Cloud discovery for the latest attempt."}</small></div>
+              <div><h2>Price coverage</h2><small>{d.feedConfigured ? "A price feed is configured. Check its status in Data Sources." : "Includes saved evidence from all sources. Check Local penny reports for the latest attempt."}</small></div>
               <button className="secondary" onClick={() => go(6)}><Upload /> Import scanner export</button>
             </div>
             <div className="fields">

@@ -124,6 +124,14 @@ export function Detail({ r, product, stores, verify, open, watch, toggle }) {
         )}
       </div>
       {r.issue && <p className="warn">{r.issue}</p>}
+      {product.reports.filter(x=>x.kind==="reader"&&x.code===r.store).slice(0,3).map(x=>{
+        const {day,cents}=JSON.parse(x.payload);
+        return <div className="evidence" key={x.id}>
+          <strong>{day} · Shopper report at #{r.store} · {cents?usd(cents):"Full price"}</strong>
+          <small>Past shopper result only. Check today's price and stock in store.</small>
+          <a href={"https://www.pennyrecon.com/item/"+r.sku+"/"} target="_blank" rel="noreferrer">Read the report <ExternalLink size={14}/></a>
+        </div>
+      })}
       <div className="fields">
         {Object.entries({
           "Store SKU": r.sku,
@@ -237,9 +245,9 @@ export function Detail({ r, product, stores, verify, open, watch, toggle }) {
           <summary>Discovery sources</summary>
           {product.reports.map((v) => (
             <p key={v.id}>
-              {v.source} · {date(v.at)}
+              {v.source} · {["reader","recon","national"].includes(v.kind)?new Date(v.at).toISOString().slice(0,10):date(v.at)}
               <br />
-              {v.kind === "report" ? v.payload : JSON.parse(v.payload).name}
+              {v.kind === "report" ? v.payload : v.kind==="reader"?"Shopper report · #"+v.code:JSON.parse(v.payload).name}
             </p>
           ))}
         </details>

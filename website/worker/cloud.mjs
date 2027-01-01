@@ -1,4 +1,5 @@
-import {all,one,q,config,locate,ingest,put} from "./store.mjs";
+import { communityStatus, syncCommunity } from "./community.mjs";
+import {all,one,q,config,locate,ingest,put,recentPrices} from "./store.mjs";
 const listURL="https://pennypinchinmom.com/home-depot-penny-list/";
 const H=3600000;
 const read=async db=>JSON.parse((await one(db,"SELECT value FROM preferences WHERE key='cloudReport'"))?.value||"null");
@@ -7,12 +8,23 @@ export async function cloudStatus(db){
   const prefs=await config(db);
   const {stores}=await locate(db,prefs.zip,prefs.radius);
   const ids=JSON.stringify(stores.map(s=>s.store));
-  const leads=await all(db,`SELECT h.sku,p.name,h.at,h.source,p.internet,
+  const now=Date.now();
+  const leads=await all(db,`WITH merged AS (
+    SELECT sku,at,source,kind,rowid sortKey,
+      row_number() OVER(PARTITION BY sku ORDER BY at DESC,kind DESC) rn
+    FROM discovery_history WHERE kind IN ('national','recon') AND at BETWEEN ? AND ?
+    ) SELECT h.sku,p.name,h.at,h.source,h.kind,p.internet,
     (SELECT a.store FROM store_products a WHERE a.sku=h.sku AND a.store IN (SELECT value FROM json_each(?))
     AND a.at BETWEEN ? AND ? AND a.issue IS NULL AND (a.flag=1 OR a.local=1 OR (a.local>0 AND 4*a.local<=a.base))
-    ORDER BY (a.local=1) DESC,a.flag DESC,a.at DESC LIMIT 1) AS matchedStore FROM discovery_history h JOIN products p USING(sku)
-    WHERE h.kind='national' ORDER BY (matchedStore IS NOT NULL) DESC,h.at DESC,h.rowid DESC LIMIT 80`,ids,Date.now()-24*H,Date.now());
-  return {latest,leads};
+    ORDER BY (a.local=1) DESC,a.flag DESC,a.at DESC LIMIT 1) AS matchedStore FROM merged h JOIN products p USING(sku)
+    WHERE h.rn=1 ORDER BY (matchedStore IS NOT NULL) DESC,h.at DESC,h.sortKey DESC LIMIT 150`,now-45*24*H,now,ids,now-24*H,now);
+  const prices=await recentPrices(db,stores.map(s=>s.store),now);
+  const exact=prices.filter(p=>p.cents===1).sort((a,b)=>b.observed-a.observed);
+  const names=new Map((await all(db,"SELECT sku,name FROM products WHERE sku IN (SELECT value FROM json_each(?))",JSON.stringify(exact.map(x=>x.sku)))).map(p=>[p.sku,p.name]));
+  return {latest,leads,community:await communityStatus(db,stores,now),
+    area:{zip:prefs.zip,radius:prefs.radius,count:stores.length,first:stores[0]?.store},
+    coverage:{priced:prices.length,stores:new Set(prices.map(r=>r.store)).size,
+      exact:exact.map(r=>({...r,name:names.get(r.sku)}))}};
 }
 export function parseList(html){
   const t=html.replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi,' ').replace(/<[^>]*>/g,' ').replace(/&nbsp;|&#160;/gi,' ').replace(/\s+/g,' ');
@@ -42,8 +54,11 @@ export function productRows(products,requested,store,observedAt){
     const price=p.pricing.value,clearance=p.pricing.clearance?.value??null;
     if(!(price>0)&&!(clearance>0))continue;
     const options=p.fulfillment.fulfillmentOptions||[];
-    const pickup=options.filter(o=>o?.type==="pickup").flatMap(o=>o.services||[]).flatMap(s=>s?.locations||[])
-      .find(l=>l?.isAnchor===true&&String(l.locationId).padStart(4,"0")===store&&!/warehouse|distribution|online|dc/i.test(l.type||""));
+    if(!Array.isArray(options))continue;
+    const anchors=options.filter(o=>o?.type==="pickup").flatMap(o=>o.services||[]).flatMap(s=>s?.locations||[])
+      .filter(l=>l?.isAnchor===true&&!/warehouse|distribution|online|dc/i.test(l.type||""));
+    if(anchors.some(l=>String(l.locationId).padStart(4,"0")!==store))continue;
+    const pickup=anchors[0];
     const inv=pickup?.inventory,qty=inv?.quantity;
     const stockQty=Number.isInteger(qty)&&qty>=0&&qty<=250&&!inv.isOutOfStock&&!inv.isUnavailable?qty:null;
     const status=p.fulfillment.anchorStoreStatusType;
@@ -60,7 +75,11 @@ export async function cloudScan(db,env={}){
   const {stores}=await locate(db,prefs.zip,prefs.radius);
   const lock=await one(db,`INSERT INTO preferences(key,value) VALUES('cloudLookupLock',?)
     ON CONFLICT(key) DO UPDATE SET value=excluded.value WHERE CAST(value AS INTEGER)<=? RETURNING value`,String(now+15*60000),now);
-  if(!lock)return {...await cloudStatus(db),cooldown:true};
+  if(!lock){
+    // The independent reader update can be due during a retailer cooldown.
+    await syncCommunity(db).catch(()=>null);
+    return {...await cloudStatus(db),cooldown:true};
+  }
   const old=await read(db);
   const result={parserV2:true,at:now,zip:prefs.zip,radius:prefs.radius,stores:stores.length,checked:0,rows:0,prices:0,exact:0,feedConfigured:!!env.MAC_FEED_URL,flags:0,added:0,issues:[],cursor:old?.cursor||0,hold:old?.hold||0,listAt:old?.listAt||0};
   if(now-result.listAt>=6*H || !old?.parserV2){
@@ -80,8 +99,8 @@ export async function cloudScan(db,env={}){
   const catalog=await all(db,`SELECT sku,internet FROM products WHERE length(internet)=9 ORDER BY sku`);
   const area=JSON.stringify(stores.map(s=>s.store));
   const priority=await all(db,`SELECT p.sku,p.internet FROM products p JOIN
-    (SELECT sku,max(at) stamp FROM (SELECT sku,at FROM watchlists WHERE store IN (select value from json_each(?)) UNION ALL SELECT sku,at FROM discovery_history WHERE kind='national') GROUP BY sku) a USING(sku)
-    WHERE length(p.internet)=9 ORDER BY a.stamp DESC,p.sku LIMIT 200`,area);
+    (SELECT sku,max(at) stamp FROM (SELECT sku,at FROM watchlists WHERE store IN (select value from json_each(?)) UNION ALL SELECT sku,at FROM discovery_history WHERE kind IN ('national','recon') OR (kind='reader' AND code IN (SELECT value FROM json_each(?)) AND json_extract(CASE WHEN json_valid(payload) THEN payload END,'$.outcome')='penny')) GROUP BY sku) a USING(sku)
+    WHERE length(p.internet)=9 ORDER BY a.stamp DESC,p.sku LIMIT 200`,area,area);
   const slice=(a,n)=>a.length?Array.from({length:Math.min(a.length,n)},(_,i)=>a[(result.cursor*n+i)%a.length]):[];
   const items=[...new Map([...slice(priority,4),...slice(catalog,priority.length?8:12)].map(x=>[x.sku,x])).values()];
   if(result.hold>now)result.issues.push("Store source paused after access or rate restriction");
@@ -122,12 +141,12 @@ export async function cloudScan(db,env={}){
       result.hold=Math.max(result.hold,(await read(db))?.hold||0);
     }catch{result.issues.push("SKU lookup unavailable")}
   }
+  try{await syncCommunity(db)}catch{result.issues.push("Shopper reports unavailable")}
   if(env.MAC_FEED_URL){
     try{await readFeed(db,env,result,stores)}
     catch{result.issues.push("Backup price feed unavailable or invalid")}
   }
-  result.exact=(await one(db,`SELECT count(*) n FROM store_products
-    WHERE local=1 AND issue IS NULL AND at>=? AND at<=? AND store IN (SELECT value FROM json_each(?))`,Date.now()-24*H,Date.now(),area)).n;
+  result.exact=(await recentPrices(db,stores.map(s=>s.store),Date.now())).filter(p=>p.cents===1).length;
   if(!result.attempted)result.next=old?.next||0;
   await q(db,"INSERT INTO preferences(key,value) VALUES('cloudReport',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",JSON.stringify(result)).run();
   return cloudStatus(db);

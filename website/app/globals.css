@@ -1814,3 +1814,22 @@ aside::-webkit-scrollbar {
     max-width: 100%;
   }
 }
+
+.ps-scan a { font-size: 0.84rem; min-height: 40px; }
+.ps-scan .fields { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.ps-scan .fields strong { font-size: 1.25rem; font-variant-numeric: tabular-nums; }
+.ps-report {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 13px 0;
+  gap: 12px;
+  border-top: 1px solid var(--line);
+  margin-top: 10px;
+}
+.ps-report button { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.ps-report button strong { display:block; margin:4px 0; }
+@media (max-width: 780px) {
+  .ps-scan .fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ps-report { flex-wrap: wrap; }
+}

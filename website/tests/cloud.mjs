@@ -10,6 +10,6 @@ const item={sku:"1000012345",internet:"323123456"};
 const product={itemId:item.internet,identifiers:{storeSkuNumber:item.sku},pricing:{value:100,clearance:null},fulfillment:{anchorStoreStatusType:"CLEARANCE",fulfillmentOptions:[{type:"delivery",fulfillable:true}]}};
 const [row]=productRows([product],[item],"3844",new Date().toISOString());assert.equal(row.penny,true);assert.equal(row.clearance,null);assert.equal(row.stockQty,null);
 assert.equal(productRows([product],[{...item,sku:"111111"}],"3844","").length,0);
-let n=0;globalThis.fetch=async url=>{n++;return url.includes("pennypinchinmom")?new Response(html):new Response("",{status:403})};
+let n=0;globalThis.fetch=async url=>{if(url.includes("pennyrecon"))return new Response("",{status:503});n++;return url.includes("pennypinchinmom")?new Response(html):new Response("",{status:403})};
 const a=await cloudScan(db);assert.equal(a.latest.rows,0);assert.equal(a.latest.next,1);assert.equal(a.leads.length,1);assert.equal(n,2);assert(a.latest.hold>Date.now());assert((await cloudScan(db)).cooldown);assert.equal(n,2);
 db.sqlite.close();console.log("Cloud source parser, variant checks, deduplication, hold and cooldown passed");

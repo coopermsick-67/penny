@@ -20,7 +20,7 @@ globalThis.fetch=async (url,options)=>{
     return Response.json({rows:[item,{...item,store:"9999"},{...item,sku:"1000012346",observedAt:new Date(clock-86401000).toISOString()}]});
   }
   assert(!options.headers?.Authorization);
-  if(String(url).includes("pennypinchinmom"))return new Response("",{status:503});
+  if(String(url).includes("penny"))return new Response("",{status:503});
   requests++;
   return Response.json({data:null,error:[{message:"Incomplete response"}]},{status:206});
 };
