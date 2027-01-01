@@ -144,15 +144,10 @@ export function Bulk({ preset = "", reload, toast, stores }) {
   }
   return (
     <section className="panel pad stack">
-      <h2>Import products & observations</h2>
+      <h2>Import a scan file</h2>
       <p>
-        Load a PennyTool export, paste identifiers or add store-specific
-        evidence. A SKU alone enters the research catalog.
+        Choose the CSV from the scanner. Importing the same file twice is safe.
       </p>
-      <details>
-        <summary>Using PennyTool 6.3 automatic sync</summary>
-        <p>The connected edition sends recent results after a scan when Chrome is open and this private site is signed in on the same computer. Check the extension dashboard for sync progress or errors. Scanner flags are leads and do not confirm a register price.</p>
-      </details>
       <label className="drop">
         <CloudUpload size={28} />
         {filename || "Choose a CSV, TXT or JSON file"}
@@ -232,7 +227,7 @@ export function Bulk({ preset = "", reload, toast, stores }) {
               <summary>Rejected rows</summary>
               {progress.issues.map((i, n) => (
                 <div key={n}>
-                  {i.line} · {i.reason}
+                  Row {i.line}: {i.reason}
                 </div>
               ))}
             </details>
@@ -276,7 +271,7 @@ export function Activity({ j, resume }) {
           ETA:
             active && pct && elapsed
               ? Math.ceil((elapsed * (1 - pct)) / pct) + " s"
-              : "—",
+              : "None",
           "Last activity": ago(j.updated),
         }).map(([k, v]) => (
           <div key={k}>
@@ -299,7 +294,7 @@ export function Stats({ d, stores, prices }) {
   const ratio = (n, t) =>
     t
       ? Math.round((100 * (n || 0)) / t) + "% (" + (n || 0) + "/" + t + ")"
-      : "—";
+      : "None";
   for (const r of [...d.visits].reverse()) {
     const f = JSON.parse(r.forecast || "{}"),
       p = r,
@@ -315,7 +310,7 @@ export function Stats({ d, stores, prices }) {
           f.penny == null
             ? "Unscored"
             : Math.floor(f.penny / 20) * 20 +
-              "–" +
+              " to " +
               Math.min(100, Math.floor(f.penny / 20) * 20 + 19),
       }[dimension] || "Unknown";
     const key = kOf(r) + "/" + f.version,
@@ -393,7 +388,7 @@ export function Stats({ d, stores, prices }) {
             "Visits with a penny purchase": ratio(total.purchases, total.trips),
             "Average lead age at success": total.tp
               ? (total.age / total.tp).toFixed(1) + " h"
-              : "—",
+              : "None",
             "Documented one-cent checks": ratio(total.cent, total.prices),
           }).map(([k, v]) => (
             <div key={k}>
@@ -459,276 +454,6 @@ export function Stats({ d, stores, prices }) {
           eligible observations. No held-out PennyScope comparison is available yet.
         </p>
       </section>
-    </>
-  );
-}
-export function Trips({
-  stores,
-  prices,
-  cost,
-  center,
-  watch,
-  open,
-  check,
-  toast,
-}) {
-  const [route, choose] = useState([]),
-    [limit, set] = useState(5),
-    [savedOnly, only] = useState(false),
-    [saved, save] = useState([]);
-  useEffect(() => {
-    try {
-      save(JSON.parse(localStorage.getItem("mac-trip") || "[]"));
-    } catch {}
-  }, []);
-  let ranked = stores
-    .map((s) => {
-      let candidates = prices.filter(
-        (x) =>
-          x.store === s.store &&
-          (savedOnly
-            ? watch.has(kOf(x))
-            : [1, 2, 3, 4, 5, 6].includes(x.label) &&
-              x.located &&
-              x.availability > 0 &&
-              x.trip > 8),
-      );
-      let a = candidates.sort((x, y) => y.trip - x.trip).slice(0, +limit);
-      return {
-        ...s,
-        a,
-        points: a.reduce((n, x) => n + x.trip, 0),
-        value: a.reduce((n, x) => n + (x.base || 0), 0),
-      };
-    })
-    .filter((s) => s.a.length)
-    .sort((a, b) => b.points - a.points);
-  let path = [],
-    left = ranked.filter((s) => route.includes(s.store)),
-    m = 0,
-    here = center;
-  while (left.length) {
-    left.sort((a, b) => miles(here, a) - miles(here, b));
-    let s = left.shift();
-    m += miles(here, s);
-    here = s;
-    path.push(s);
-  }
-  if (path.length) m += miles(here, center);
-  const items = path.flatMap((s) =>
-    s.a
-      .slice()
-      .sort((a, b) => loc(a).localeCompare(loc(b), "en", { numeric: true })),
-  );
-  const routeURL =
-    "https://www.google.com/maps/dir/?api=1&travelmode=driving&destination=" +
-    encodeURIComponent(path.at(-1)?.lat + "," + path.at(-1)?.lon) +
-    "&waypoints=" +
-    encodeURIComponent(
-      path
-        .slice(0, -1)
-        .map((s) => s.lat + "," + s.lon)
-        .join("|"),
-    );
-  function offline() {
-    const snapshot = path.map((s) => ({
-      ...s,
-      a: items.filter((r) => r.store === s.store),
-    }));
-    try {
-      localStorage.setItem("mac-trip", JSON.stringify(snapshot));
-      save(snapshot);
-    } catch {
-      return toast("Device storage unavailable");
-    }
-    const doc = document.implementation.createHTMLDocument("PennyScope • Field guide");
-    function add(t, v) {
-      let el = doc.createElement(t);
-      el.textContent = v;
-      doc.body.append(el);
-    }
-    add(
-      "style",
-      "body{font:18px system-ui;max-width:700px;margin:24px auto;padding:1em}h2{margin-top:2em}label{display:block;padding:12px 0;border-bottom:1px solid #aaa}input{width:22px;height:22px}",
-    );
-    add("h1", "PennyScope • Saved trip");
-    add("p", date(Date.now()) + " · Private offline copy. Recheck all prices.");
-    for (let s of snapshot) {
-      add("h2", place(s));
-      add("p", s.address + ", " + s.city + " " + s.state);
-      for (let x of s.a) {
-        let t = doc.createElement("label");
-        t.append(doc.createElement("input"));
-        t.firstChild.type = "checkbox";
-        t.append(
-          " " +
-            loc(x) +
-            " • " +
-            x.sku +
-            " • " +
-            (x.name || "") +
-            " • " +
-            labels[x.label],
-        );
-        doc.body.append(t);
-      }
-    }
-    download(
-      "PennyScope-offline-trip.html",
-      "<!DOCTYPE html>" + doc.documentElement.outerHTML,
-      "text/html",
-    );
-    toast("Trip saved on this device. Open the HTML file offline.");
-  }
-  return (
-    <>
-      <section className="panel pad stack noprint">
-        <div className="between wrap">
-          <h2>Ranked stops</h2>
-          <div className="row">
-            <select
-              aria-label="Route products"
-              value={+savedOnly}
-              onChange={(e) => only(!!+e.target.value)}
-            >
-              <option value="0">Located leads</option>
-              <option value="1">Watchlist</option>
-            </select>
-            <select
-              aria-label="Items per stop"
-              value={limit}
-              onChange={(e) => set(e.target.value)}
-            >
-              {[3, 5, 10, 25, 100].map((v) => (
-                <option key={v} value={v}>
-                  {v} per stop
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-        <p>
-          Choose up to four stops. Ranking adds item priority scores. Reference values count one unit per SKU at each
-          store. Inventory and resale proceeds are uncertain.
-        </p>
-        {!ranked.length && <Empty>No qualifying products in this area.</Empty>}
-        <div className="stops">
-          {ranked.map((s) => (
-            <label className="stop" key={s.store}>
-              <input
-                type="checkbox"
-                checked={route.includes(s.store)}
-                disabled={!route.includes(s.store) && route.length >= 4}
-                onChange={() =>
-                  choose((a) =>
-                    a.includes(s.store)
-                      ? a.filter((x) => x !== s.store)
-                      : a.concat(s.store),
-                  )
-                }
-              />
-              <div>
-                <b>{s.name}</b>
-                <small>
-                  {s.mi.toFixed(1)} mi · {s.a.length} leads · {usd(s.value)}{" "}
-                  retail
-                </small>
-              </div>
-            </label>
-          ))}
-        </div>
-        {!!path.length && (
-          <>
-            <p>
-              {path.map((s) => s.name).join(" · ")} · {m.toFixed(1)}{" "}
-              straight-line round-trip miles · {usd(Math.round(m * cost * 100))}{" "}
-              minimum driving cost at ${Number(cost).toFixed(2)}/mi. Actual
-              roads will differ.
-            </p>
-            <div className="row wrap">
-              <a
-                className="primary"
-                target="_blank"
-                rel="noreferrer"
-                href={routeURL}
-              >
-                <Navigation />
-                Directions
-              </a>
-              <button className="secondary" onClick={() => window.print()}>
-                <Printer />
-                Print / PDF
-              </button>
-              <button className="secondary" onClick={() => csv(items)}>
-                <Download />
-                CSV
-              </button>
-              <button className="secondary" onClick={offline}>
-                <FileDown />
-                Save offline
-              </button>
-            </div>
-          </>
-        )}
-        {saved.length > 0 && (
-          <div className="row">
-            <button
-              className="text"
-              onClick={() => choose(saved.map((x) => x.store))}
-            >
-              Reselect saved stops
-            </button>
-            <button
-              className="text muted"
-              onClick={() => {
-                save([]);
-                localStorage.removeItem("mac-trip");
-              }}
-            >
-              Clear saved copy
-            </button>
-          </div>
-        )}
-      </section>
-      {path.map((s) => (
-        <section className="panel pad" key={s.store}>
-          <div className="between">
-            <h2>{place(s)}</h2>
-            <a href={directions(s)} target="_blank" rel="noreferrer">
-              <Navigation />
-              Directions
-            </a>
-          </div>
-          <p>
-            {s.address} · {s.city}, {s.state} {s.zip}
-          </p>
-          {items
-            .filter((r) => r.store === s.store)
-            .map((x) => (
-              <div key={x.sku} className="line wrap">
-                <Photo r={x} />
-                <button
-                  className="grow left"
-                  onClick={() => open(x.sku, s.store)}
-                >
-                  <strong>{x.sku}</strong> · {loc(x)}
-                  <small>{x.name}</small>
-                </button>
-                {["found", "miss"].map((v) => (
-                  <label key={v} className="row">
-                    <input
-                      type="checkbox"
-                      checked={x.visit?.outcome === v}
-                      disabled={x.visit?.outcome === v}
-                      onChange={() => check({ ...x, outcome: v })}
-                    />
-                    {v === "found" ? "Found" : "Not found"}
-                  </label>
-                ))}
-              </div>
-            ))}
-        </section>
-      ))}
     </>
   );
 }

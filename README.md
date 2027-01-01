@@ -1,6 +1,6 @@
 # PennyScope
 
-**Start with [pennyscope/](pennyscope/README.md).** It is the current app: one local program with its scanner inside. See its [audit](pennyscope/AUDIT.md). The `website` and `optional-extension` folders below are the older hosted version, left as they were.
+**Start with [pennyscope/](pennyscope/README.md).** It is the current app: one local program with its scanner inside. See its [audit](pennyscope/AUDIT.md). The `website` folder below is the hosted version, redesigned around deals in January 2027. The `optional-extension` folder is the older add-on.
 
 ## Older hosted version
 
@@ -33,7 +33,7 @@ An HTTP 206 with no products supplies no prices. The file importer can keep vali
 Run inside website with Node 24.
 
 ```bash
-for suite in community cloud-live cloud continuous monitor v81 checks pilot; do node "tests/$suite.mjs" || exit 1; done
+for suite in deals community cloud-live cloud continuous monitor v81 checks pilot; do node "tests/$suite.mjs" || exit 1; done
 node --import tsx tests/scan-dashboard.mjs
 node --import tsx tests/radar.mjs
 # Optional private CSV replay
@@ -41,6 +41,12 @@ node tests/replay.mjs /path/to/export.csv
 ```
 
 Run npm test in optional-extension for the archived add-on tests. To create a separate blank starter use python3 scripts/clean-release.py /path/to/new-directory inside a tracked website checkout. The private archive contains no Git metadata. Use the supplied separate starter or run the helper in a Git clone. Keep this archive private.
+
+`npm run test:browser` in `pennyscope` also loads the real scanner in Chromium and posts its results to the real website server code.
+
+## Publishing the website
+
+Export a recovery file from Settings first. Then load this `website` folder into the existing private Sites project and publish it. The first open applies a one-time data update. Product photos moved to unguessable names and the schedule guide moved behind sign-in, so an hourly task that read `/refresh-guide.txt` must now read `/api/refresh-guide`.
 
 ## Live acceptance check
 

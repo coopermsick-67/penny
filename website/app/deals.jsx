@@ -53,7 +53,7 @@ export function Checks({ visits, open }) {
             {c.note && (
               <details>
                 <summary>Notes</summary>
-                <p>{c.note}</p>
+                <p>{String(c.note || "").replace(/ — /g, ". ")}</p>
               </details>
             )}
           </div>
@@ -89,183 +89,6 @@ function Book({ r, watch, toggle }) {
     </button>
   );
 }
-export function Detail({ r, product, stores, verify, open, watch, toggle }) {
-  const info = product.product,
-    store = stores.find((s) => s.store === r.store);
-  return (
-    <div className="stack">
-      <div className="line headitem">
-        <Photo r={info} />
-        <div className="grow">
-          <h3>{info.name || "Unresolved catalog SKU"}</h3>
-          <p>
-            {store?.name} #{r.store} ·{" "}
-            {store ? store.mi.toFixed(1) + " mi" : "Outside area"}
-          </p>
-          <Badge label={r.label} />
-        </div>
-        <Book {...{ r, watch, toggle }} />
-      </div>
-      <div className="row wrap">
-        <button className="primary grow" onClick={() => verify(r)}>
-          <ClipboardCheck />
-          Record result
-        </button>
-        {info.link && (
-          <a
-            className="secondary"
-            href={info.link}
-            target="_blank"
-            rel="noreferrer"
-          >
-            <ExternalLink />
-            Listing
-          </a>
-        )}
-      </div>
-      {r.issue && <p className="warn">{r.issue}</p>}
-      {product.reports.filter(x=>x.kind==="reader"&&x.code===r.store).slice(0,3).map(x=>{
-        const {day,cents}=JSON.parse(x.payload);
-        return <div className="evidence" key={x.id}>
-          <strong>{day} · Shopper report at #{r.store} · {cents?usd(cents):"Full price"}</strong>
-          <small>Past shopper result only. Check today's price and stock in store.</small>
-          <a href={"https://www.pennyrecon.com/item/"+r.sku+"/"} target="_blank" rel="noreferrer">Read the report <ExternalLink size={14}/></a>
-        </div>
-      })}
-      <div className="fields">
-        {Object.entries({
-          "Store SKU": r.sku,
-          "Internet #": info.internet,
-          UPC: info.upc,
-          Brand: info.brand,
-          Model: info.model,
-          Department: info.dept,
-          Reference: usd(r.base),
-          "Local price": usd(r.local),
-          Online: usd(r.webAt >= Date.now() - DAY ? r.web : r.online),
-          Discount: r.discount ? r.discount + "%" : null,
-          "Est. savings": r.discount ? usd(r.base - r.local) : null,
-          "Aisle / bay": loc(r),
-          "Pickup qty": r.liveQty,
-          Inventory:
-            r.stockAt >= Date.now() - 12 * 3600000 ? r.stock : "Unknown",
-          "First observation": date(r.first),
-          "Latest observation": date(r.at),
-          "Last price check": r.check?.at ? date(r.check.at) : r.check?.day,
-          Source: r.source || info.source,
-        }).map(([k, v]) => (
-          <div key={k}>
-            <small>{k}</small>
-            {v ?? "Unknown"}
-          </div>
-        ))}
-      </div>
-      <div>
-        <h3>Heuristic evidence rankings</h3>
-        <p>Each score ranks the evidence on a 0–100 scale. Scores are not measured probabilities.</p>
-      </div>
-      {[
-        ["Penny evidence", "penny", "why"],
-        ["Physical availability", "availability", "avWhy"],
-        ["Trip priority", "trip", "tripWhy"],
-      ].map(([k, n, t]) => (
-        <details key={k}>
-          <summary>
-            {k} · {r[n]}/100
-          </summary>
-          {r[t]?.map((v, i) => (
-            <p key={i}>{v}</p>
-          ))}
-        </details>
-      ))}
-      <h3>Price history</h3>
-      {product.history.length ? (
-        product.history.map((h) => (
-          <div className="evidence" key={h.id}>
-            <div className="between">
-              <b>
-                {h.trust === "context"
-                  ? "Historical context"
-                  : h.local != null
-                    ? usd(h.local)
-                    : h.flag
-                      ? "Flag only"
-                      : "Local price unknown"}
-              </b>
-              <small>{date(h.at)}</small>
-            </div>
-            <small>
-              {h.source} · {h.status} · Reference {usd(h.base)}
-              {h.qty != null ? " · Pickup " + h.qty : ""} · {h.id.slice(0, 18)}
-            </small>
-            {h.note && <p>{h.note}</p>}
-          </div>
-        ))
-      ) : (
-        <small>No price observations.</small>
-      )}
-      {info.webAt && (
-        <p>
-          Online record {usd(info.online)} · {date(info.webAt)}
-        </p>
-      )}
-      <h3>Field history</h3>
-      <Checks
-        visits={product.visits.filter((c) => c.store === r.store)}
-        open={open}
-      />
-      <h3>Other stores</h3>
-      {product.others
-        .filter((x) => x.store !== r.store)
-        .map((x) => (
-          <button
-            className="between"
-            key={x.store}
-            onClick={() => open(r.sku, x.store)}
-          >
-            <span>
-              {x.storeName} #{x.store}
-            </span>
-            <small>
-              {x.at < Date.now() - DAY
-                ? "Stale"
-                : x.issue
-                  ? "Review"
-                  : x.local
-                    ? usd(x.local)
-                    : x.flag
-                      ? "Flag only"
-                      : "Unknown"}{" "}
-              · {ago(x.at)}
-            </small>
-          </button>
-        ))}
-      {product.reports.length > 0 && (
-        <details>
-          <summary>Discovery sources</summary>
-          {product.reports.map((v) => (
-            <p key={v.id}>
-              {v.source} · {["reader","recon","national"].includes(v.kind)?new Date(v.at).toISOString().slice(0,10):date(v.at)}
-              <br />
-              {v.kind === "report" ? v.payload : v.kind==="reader"?"Shopper report · #"+v.code:JSON.parse(v.payload).name}
-            </p>
-          ))}
-        </details>
-      )}
-      {product.scores.length > 0 && (
-        <details>
-          <summary>Prior rankings</summary>
-          {product.scores.map((v) => (
-            <p key={v.id}>
-              v{v.version} · {date(v.at)} · Penny {v.penny} · Availability{" "}
-              {v.availability} · Trip {v.trip}
-            </p>
-          ))}
-        </details>
-      )}
-    </div>
-  );
-}
 const modes = [
   ["list", List],
   ["grid", Grid2X2],
@@ -288,7 +111,7 @@ export function Board({
   const [view, mode] = useState("list"),
     [advanced, show] = useState(false),
     [filters, set] = useState({ store: initial }),
-    [sort, order] = useState("trip"),
+    [sort, order] = useState(keyName === 8 ? "age" : "trip"),
     [limit, more] = useState(40);
   const f = filters,
     change = (k, v) => {
@@ -546,7 +369,7 @@ export function Board({
                   </small>
                 </div>
                 <span className="location">{loc(r)}</span>
-                <span className="retail">{r.base ? usd(r.base) : "—"}</span>
+                <span className="retail">{r.base ? usd(r.base) : "None"}</span>
                 <div className="classification">
                   {keyName === 2 ? (
                     <>

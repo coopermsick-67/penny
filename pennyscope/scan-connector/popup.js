@@ -37,6 +37,13 @@ $("savePage").onclick = async () => {
 };
 $("pause").onclick = async () => { await send({ action: "pause" }); refresh(); };
 $("resume").onclick = async () => { await send({ action: "resume" }); refresh(); };
+$("sendSite").onclick = async () => {
+  $("sendSite").disabled = true;
+  $("msg").textContent = "Sending. Keep the PennyScope tab open.";
+  const r = await send({ action: "sendToWebsite" }).catch(e => ({ message: e.message }));
+  $("msg").textContent = r && r.ok ? r.sent + " rows sent." + (r.rejected ? " " + r.rejected + " need review on the Update prices screen." : "") : ((r && (r.message || r.reason)) || "Could not send.");
+  $("sendSite").disabled = false;
+};
 $("downloadNew").onclick = async () => {
   const r = await send({ action: "downloadCsv", kind: "new" });
   $("msg").textContent = r && r.ok ? "Downloaded " + r.rows + " new finds." :

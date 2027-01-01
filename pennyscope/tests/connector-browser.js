@@ -8,6 +8,9 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { openStore } from "../lib/store.js";
 import { ITEMID_MAP, STORES } from "../scan-connector/catalog.js";
+import { TRACKER_ORIGIN } from "../scan-connector/website.js";
+import { connect } from "../../website/tests/sqlite.mjs";
+import { handle } from "../../website/worker/api.mjs";
 const require = createRequire(import.meta.url);
 const { chromium } = require("playwright");
 
@@ -18,11 +21,21 @@ const skuOf = Object.fromEntries(Object.entries(ITEMID_MAP).map(([s, i]) => [i, 
 const [A, B, C, D] = Object.keys(ITEMID_MAP);
 // The four kinds of row that matter, by SKU. Everything else is regular price.
 const special = { [A]: [100, null, "CLEARANCE"], [B]: [100, 49.99, "CLEARANCE"], [C]: [100, 50.04, "CLEARANCE"], [D]: [200, 20, "CLEARANCE"] };
+// The real website server code, on an empty in-memory database.
+const DB = connect(); let siteDown = false;
+const website = async (route, body = {}) => (await handle(new Request(TRACKER_ORIGIN + "/api/" + route, { method: "POST", headers: { "Content-Type": "application/json", "X-MAC": "v8" }, body: JSON.stringify(body) }), { DB })).json();
+for (let a = {}; !a.ready; ) a = await website("bootstrap");
 const calls = { price: 0, aisle: [], search: 0, photo: 0 };
 let refuseAfter = Infinity, refuseSearch = false;
 await ctx.route("**/*", async (route) => {
   const url = new URL(route.request().url());
   if (url.hostname === "www.homedepot.com") return route.fulfill({ contentType: "text/html", body: `<header>Hi, Tester My Account</header><script>window.__APOLLO_STATE__={"p":{itemId:"999999901",identifiers:{storeSkuNumber:"1099999901",productLabel:"Page only faucet",modelNumber:"M1"},media:{images:[{url:"https://images.thdstatic.com/x_<SIZE>.jpg"}]},'pricing({"storeId":"3844"})':{value:80,clearance:{value:30}},'fulfillment({"storeId":"3844"})':{anchorStoreStatusType:"CLEARANCE",fulfillmentOptions:[]}}}</script>` });
+  if (url.origin === TRACKER_ORIGIN) {
+    if (!url.pathname.startsWith("/api/")) return route.fulfill({ contentType: "text/html", body: "<title>PennyScope</title>" });
+    if (siteDown) return route.fulfill({ status: 403, body: "no" });
+    const res = await handle(new Request(url, { method: "POST", headers: { "Content-Type": "application/json", "X-MAC": route.request().headers()["x-mac"] }, body: route.request().postData() }), { DB });
+    return route.fulfill({ status: res.status, contentType: "application/json", body: await res.text() });
+  }
   if (url.hostname !== "apionline.homedepot.com") return route.abort();
   if (route.request().method() === "OPTIONS") return route.fulfill({ status: 204, headers: cors });
   const { operationName: op, variables: v, query } = route.request().postDataJSON();
@@ -87,6 +100,18 @@ assert.match(st.products[A].photo, /thdstatic/); assert.equal(get(B).loc, "EXACT
 assert.ok(!/1000000000/.test(csv) && !st.products[B].photo.includes("thdstatic"), "a photo whose SKU differs is refused");
 assert.equal(st.products["1099999901"].photo, "https://images.thdstatic.com/x_600.jpg");
 console.log("ok scanner CSV imports into the app:", r.verifiedRows, "rows");
+
+// 5b. The same results go straight to the website. A failure keeps them here.
+const shut = await send({ action: "sendToWebsite" }); assert.match(shut.message, /opening/);
+const site = await ctx.waitForEvent("page", { timeout: 1000 }).catch(() => ctx.pages().find((p) => p.url().startsWith(TRACKER_ORIGIN)));
+await site.waitForLoadState(); siteDown = true;
+assert.match((await send({ action: "sendToWebsite" })).message, /Stopped after 0/); siteDown = false;
+const unnamed = () => DB.sqlite.prepare("SELECT count(*) n FROM products WHERE name IS NULL").get().n, blank = unnamed();
+const sent = await send({ action: "sendToWebsite" }); assert.ok(sent.ok && sent.sent > 1000, JSON.stringify(sent));
+const deals = await website("deals"), got = (sku) => deals.pairs.find((p) => p.store === "3844" && p.sku === sku);
+assert.deepEqual([got(B).local, got(B).base, got(A).flag, got(D).local], [4999, 10000, 1, 2000]);
+assert.ok(unnamed() < blank, "scans fill in missing names");
+console.log(`ok sent ${sent.sent} rows to the website, ${sent.rejected} held or refused, ${blank - unnamed()} missing names filled`);
 
 // 6. Clearance only leaves pennies out of the file.
 await send({ action: "setMode", value: "clearance" });

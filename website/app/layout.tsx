@@ -1,7 +1,8 @@
 import "./globals.css";
+import "./app.css";
 export const metadata = {
   title: "PennyScope",
-  description: "Compare local markdowns and verify exact-store penny leads.",
+  description: "Penny and clearance deals at nearby stores.",
   icons: { icon: "/favicon.svg" },
   appleWebApp: {
     capable: true,

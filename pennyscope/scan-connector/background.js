@@ -13,6 +13,7 @@ import {
   mergeCatalog, exactAisle, num, sanitizeSettings, storeHasPricedState,
   staleBaselineDays, pruneSelection
 , appendHistory, SEED_LABELS, exportRows, readPageProducts } from "./core.js";
+import { TRACKER_ORIGIN, rowsToSend, transferRows, uploadBatchInPage } from "./website.js";
 import { dbGetAll, dbPut, dbPutMany, dbPutManyMulti, dbDeleteMany, metaGet, metaSet, stateMap, feedbackMap, historyMap, seedLabels } from "./db.js";
 
 const SETTINGS_KEY = "pennyscope_scan_settings";
@@ -985,6 +986,32 @@ async function downloadCsv(rows, filename, settings) {
   return { ok: true, rows: rows.length, filename };
 }
 
+let sending = false;
+async function sendToWebsite() {
+  if (sending) return { ok: false, message: "Already sending." };
+  const [tab] = await chrome.tabs.query({ url: TRACKER_ORIGIN + "/*" });
+  if (!tab) {
+    await chrome.tabs.create({ url: TRACKER_ORIGIN + "/", active: true });
+    return { ok: false, message: "PennyScope is opening. Sign in there, then click Send again." };
+  }
+  sending = true;
+  try {
+    const state = await dbGetAll("state"), settings = await getSettings();
+    const rows = rowsToSend(state, exportRows(state, await historyMap(), settings.scanMode));
+    if (!rows.length) return { ok: false, message: "No results yet. Run a scan first." };
+    const result = await transferRows(rows, async page => {
+      const [out] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: uploadBatchInPage, args: [page] });
+      if (!out?.result?.ok) throw new Error(out?.result?.error || "The website did not answer.");
+      return out.result.data;
+    }, r => setProgress("Sending to website, " + r.processed + " of " + r.total, "sending"));
+    await setProgress("Sent " + result.processed + " rows to the website.", running ? "running" : "idle");
+    return { ok: true, sent: result.processed, rejected: result.rejected };
+  } catch (e) {
+    await setProgress("Send stopped. " + e.message, running ? "running" : "idle");
+    return { ok: false, message: e.message };
+  } finally { sending = false; }
+}
+
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   (async () => {
     try {
@@ -1047,6 +1074,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         sendResponse({ ok: true, added: result.added.length, already: result.already.length,
           rejected: result.rejected.length, rejectedSample: result.rejected.slice(0, 5),
           catalogCount: after.catalog.length });
+      } else if (msg.action === "sendToWebsite") {
+        sendResponse(await sendToWebsite());
       } else if (msg.action === "downloadCsv") {
         const settings = await getSettings();
         if (msg.kind === "full") {

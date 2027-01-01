@@ -1252,7 +1252,7 @@ dialog::backdrop {
     display: none;
   }
   .deal.columns {
-    font-size: 0.69rem;
+    font-size: 0.75rem;
   }
   .badge {
     font-size: 0.75rem;
@@ -1418,7 +1418,7 @@ dialog::backdrop {
   }
   .score b:after {
     content: "/100";
-    font-size: 0.68rem;
+    font-size: 0.75rem;
     color: var(--muted);
   }
   .score {
@@ -1616,7 +1616,7 @@ dialog::backdrop {
     width: 30px;
   }
   .mapkey {
-    font-size: 0.73rem;
+    font-size: 0.75rem;
     left: 9px;
     bottom: 10px;
   }
@@ -1674,7 +1674,7 @@ dialog::backdrop {
     font-size: 0.76rem;
   }
   .metrics .metric small {
-    font-size: 0.72rem;
+    font-size: 0.75rem;
   }
   .heading h1 {
     font-size: 1.43rem;
@@ -1796,7 +1796,7 @@ aside::-webkit-scrollbar {
     max-width: 100%;
   }
   .deal .badge {
-    font-size: 0.72rem;
+    font-size: 0.75rem;
   }
   .deal .location {
     font-size: 0.78rem;

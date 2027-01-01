@@ -1,5 +1,5 @@
 "use client";
-import { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import {
   X,
   Box,
@@ -136,10 +136,11 @@ export const script = (src) =>
     document.head.append(t);
   });
 export function Photo({ r }) {
-  return r.image ? (
-    <img className="photo" src={r.image} loading="lazy" alt="" />
+  const [failed, fail] = useState("");
+  return r.image && failed !== r.image ? (
+    <img className="photo" src={r.image} loading="lazy" alt="" onError={() => fail(r.image)} />
   ) : (
-    <span className="photo no">
+    <span className="photo no" role="img" aria-label="No photo yet">
       <Box size={23} />
     </span>
   );

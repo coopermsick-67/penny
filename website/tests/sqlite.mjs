@@ -8,10 +8,10 @@ export function connect(path = ":memory:") {
       .prepare("SELECT name FROM sqlite_master WHERE name='products'")
       .get()
   )
-    for (const file of readdirSync("drizzle")
+    for (const file of readdirSync(new URL("../drizzle/", import.meta.url))
       .filter((x) => x.endsWith(".sql"))
       .sort())
-      sqlite.exec(readFileSync("drizzle/" + file, "utf-8"));
+      sqlite.exec(readFileSync(new URL("../drizzle/" + file, import.meta.url), "utf-8"));
   return {
     sqlite,
     prepare(sql) {

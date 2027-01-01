@@ -1,4 +1,6 @@
 import {radar} from "./radar.mjs";
+import {deals,sales,held} from "./deals.mjs";
+import guide from "../data/refresh-guide.mjs";
 import {capture,inbox} from "./intake.mjs";
 import { syncCommunity } from "./community.mjs";
 import {
@@ -24,6 +26,13 @@ import {cloudStatus,cloudScan,addNational} from "./cloud.mjs";
 import { plan, monitor } from "./monitor.mjs";
 import { start, advance } from "./jobs.mjs";
 import { idOK, clean, radii } from "../lib/engine.mjs";
+async function image(req) {
+  notEmpty(Number(req.headers.get("content-length")) <= 8000000, "Maximum 8 MB");
+  const b = new Uint8Array(await req.arrayBuffer());
+  const type = b[0] === 255 && b[1] === 216 && b[2] === 255 ? "image/jpeg" : b[0] === 137 && b[1] === 80 && b[2] === 78 && b[3] === 71 ? "image/png" : null;
+  notEmpty(b.length <= 8000000 && type, "Use a JPEG or PNG under 8 MB");
+  return { bytes: b, type };
+}
 export async function handle(req, env) {
   const url = new URL(req.url),
     route = url.pathname.slice(5),
@@ -49,6 +58,22 @@ export async function handle(req, env) {
     return json({ error: "Unsupported request" }, 403);
   try {
     if (route === "status") return json(await bootstrap(db, false));
+    if (route === "refresh-guide" && req.method === "GET")
+      return new Response(guide, { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "private,no-store" } });
+    if (route === "photo") {
+      const sku = url.searchParams.get("sku") || "";
+      notEmpty(idOK(sku) && (await one(db, "SELECT 1 FROM products WHERE sku=?", sku)), "Unknown SKU");
+      if (req.method === "GET") {
+        const obj = await env.BUCKET.get("photos/" + sku);
+        if (!obj) return json({ error: "Photo missing" }, 404);
+        return new Response(obj.body, { headers: { "content-type": obj.httpMetadata.contentType, "cache-control": "private,max-age=86400", "X-Content-Type-Options": "nosniff" } });
+      }
+      const b = await image(req);
+      await env.BUCKET.put("photos/" + sku, b.bytes, { httpMetadata: { contentType: b.type } });
+      const path = "/api/photo?sku=" + sku + "&v=" + Date.now();
+      await q(db, "UPDATE products SET image=? WHERE sku=?", path, sku).run();
+      return json({ image: path });
+    }
     if (route === "receipt") {
       if (req.method === "GET") {
         const key = url.searchParams.get("id");
@@ -67,23 +92,9 @@ export async function handle(req, env) {
           },
         });
       }
-      notEmpty(
-        Number(req.headers.get("content-length")) <= 8000000,
-        "Maximum 8 MB",
-      );
-      const b = new Uint8Array(await req.arrayBuffer());
-      const type =
-        b[0] === 255 && b[1] === 216 && b[2] === 255
-          ? "image/jpeg"
-          : b[0] === 137 && b[1] === 80 && b[2] === 78 && b[3] === 71
-            ? "image/png"
-            : null;
-      notEmpty(
-        b.length <= 8000000 && type,
-        "Use a redacted JPEG or PNG under 8 MB",
-      );
+      const { bytes, type } = await image(req);
       const file = uuid();
-      await env.BUCKET.put("receipts/" + file, b, {
+      await env.BUCKET.put("receipts/" + file, bytes, {
         httpMetadata: { contentType: type },
       });
       return json({ file });
@@ -117,6 +128,9 @@ export async function handle(req, env) {
     // preference or leftover feed URL cannot enable any paid/metered source.
     const owner = env.PENNYSCOPE_SOURCE_MODE !== "authorized-external";
     if (route === "snapshot") return json({ ...(await snapshot(db, args)), ownerSources: owner, feedConfigured: !owner && !!env.MAC_FEED_URL });
+    if (route === "deals") return json(await deals(db, args));
+    if (route === "sales") return json(await sales(db, args));
+    if (route === "held") return json(await held(db, args));
     if (route === "field-check") return json(await capture(db,args));
     if (route === "inbox") return json(await inbox(db,args));
     if (owner) {

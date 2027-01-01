@@ -43,19 +43,15 @@ for name in names:
 """)
     if name=="app/page.jsx":
         s=data.decode().replace('import Cloud from "./cloud";','').replace('import Discovery from "./discovery";','')
-        s=cut(s,"          {d.ownerSources ? <PriceRadar","          <section className=\"panel pad stack\" aria-label=\"Price coverage\"",'''          <PriceRadar key={d.settings.zip+"/"+d.settings.radius} d={d} open={open} reload={()=>load()} upload={()=>go(6)}/>
-''')
-        data=s.replace("            CS\n","            PS\n").replace("The private hosted task reviews saved records each morning at 7 AM Eastern. Standalone installs need their own schedule.","Standalone installs need their own schedule.")
-    if name=="app/deals.jsx":
-        data=cut(data.decode(),"      {product.reports.filter(x=>x.kind===",'      <div className="fields">')
-    if name=="app/tools.jsx":
-        data=cut(data.decode(),"      <details>\n        <summary>Using PennyTool",'      <label className="drop">')
+        data=s.replace("<><Cloud d={d} open={open} reload={load} /><Discovery d={d} open={open} reload={load} toast={toast} /></>","<Empty>The recheck radar works with your own saved scans only.</Empty>").replace("The private hosted task reviews saved records each morning at 7 AM Eastern. Standalone installs need their own schedule.","Standalone installs need their own schedule.")
     if name=="worker/store.mjs":
         data=data.decode().replace('zip: "45150"','zip: "10001"')
     if name=="tests/radar.mjs":
         data=data.decode().replace("const baseline=await review();","await post('settings',area);\nconst baseline=await review();")
     save(name,data)
     if path.stat().st_mode & 0o111: (dst/name).chmod(0o755)
+save("data/patch.mjs","export const PATCH = 1;\nexport default { checks: [], photos: [] };\n")
+save("data/refresh-guide.mjs",'export default "No scheduled task is included.";\n')
 save(".openai/hosting.json",json.dumps({"d1":"DB","r2":"BUCKET"})+"\n")
 pages=json.loads(Path("data/seed.mjs").read_text().split("default ",1)[1].rstrip(";\n"))
 directory=[]

@@ -1,4 +1,5 @@
 import seed from "../data/seed.mjs";
+import patch, { PATCH } from "../data/patch.mjs";
 import zipdb from "../data/zips.json" with { type: "json" };
 import {
   nearby,
@@ -107,7 +108,27 @@ export async function bootstrap(db, write) {
     await db.batch(statements);
     page++;
   }
+  if (write && page >= seed.length) await applyPatch(db);
   return { page, pages: seed.length, ready: page >= seed.length };
+}
+// Recovered register prices and photo locations. Runs once per patch version and
+// only fills gaps, so nothing the owner recorded is replaced.
+async function applyPatch(db) {
+  const done = await one(db, "SELECT value FROM preferences WHERE key='patch'");
+  if (Number(done?.value || 0) >= PATCH) return;
+  const ops = [];
+  for (let i = 0; i < patch.photos.length; i += 200)
+    ops.push(q(db, `UPDATE products SET image=(SELECT json_extract(value,'$[1]') FROM json_each(?1) WHERE json_extract(value,'$[0]')=products.sku)
+      WHERE sku IN (SELECT json_extract(value,'$[0]') FROM json_each(?1)) AND (image IS NULL OR image='/photos/'||sku||'.jpg')`, JSON.stringify(patch.photos.slice(i, i + 200))));
+  for (const c of patch.checks) {
+    if (c.price != null)
+      ops.push(q(db, "UPDATE verifications SET price=? WHERE store=? AND sku=? AND day=? AND outcome='other' AND price IS NULL", c.price, c.store, c.sku, c.day));
+    ops.push(q(db, `INSERT OR IGNORE INTO verifications(id,store,sku,day,outcome,price,note,legacy)
+      SELECT ?,?,?,?,?,?,?,1 WHERE EXISTS(SELECT 1 FROM products WHERE sku=?3) AND NOT EXISTS(SELECT 1 FROM verifications WHERE store=?2 AND sku=?3 AND outcome IN ('cent','bought','other'))`,
+      ["label", c.store, c.sku, c.day].join("-"), c.store, c.sku, c.day, c.outcome, c.price, c.note));
+  }
+  ops.push(q(db, "INSERT INTO preferences(key,value) VALUES('patch',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", String(PATCH)));
+  await db.batch(ops);
 }
 export async function config(db) {
   const prefs = Object.fromEntries(
@@ -301,7 +322,7 @@ export async function lookup(db, args) {
     const pattern = "%" + value.replace(/[%_~]/g, "~$&") + "%";
     list = await all(
       db,
-      "SELECT * FROM products WHERE sku LIKE ? escape '~' OR name LIKE ? escape '~' OR brand LIKE ? escape '~' OR model LIKE ? escape '~' OR internet=? ORDER BY priority desc,valid desc,sku limit 51 offset ?",
+      "SELECT * FROM products WHERE sku LIKE ? escape '~' OR name LIKE ? escape '~' OR brand LIKE ? escape '~' OR model LIKE ? escape '~' OR internet=? ORDER BY name IS NULL,priority desc,valid desc,sku limit 51 offset ?",
       pattern,
       pattern,
       pattern,
@@ -334,7 +355,7 @@ export async function detail(db, sku, store) {
       ),
       q(
         db,
-        "SELECT * FROM discovery_history WHERE sku=? ORDER BY at DESC LIMIT 20",
+        "SELECT * FROM discovery_history WHERE sku=? AND kind NOT IN ('sale','held') ORDER BY at DESC LIMIT 20",
         sku,
       ),
       q(
@@ -362,6 +383,8 @@ const digest = async (s) =>
   )
     .map((x) => x.toString(16).padStart(2, "0"))
     .join("");
+export const HELD_FIELDS = ["sku", "store", "itemId", "name", "price", "regularPrice", "clearance", "localPrice", "status", "penny", "flagPennyFingerprint", "aisle", "bay",
+  "stockQty", "pickupQty", "availability", "stockSource", "stockLocationId", "deliveryFulfillable", "observedAt", "source", "aisleObservedAt"];
 export async function ingest(
   db,
   rows,
@@ -493,6 +516,7 @@ export async function ingest(
           event.trust = "review";
         if (event.flag && event.local == null && truth(x.deliveryfulfillable) && !(event.qty > 0))
           event.note = "Penny flag based on delivery. No positive store pickup count.";
+        event.line = i + 1;
         event.id = await digest(
           JSON.stringify([
             s,
@@ -591,16 +615,25 @@ export async function ingest(
         );
       })
       .map((x) => x.sku)) mismatches.add(sku);
+  const held = [];
   for (const sku of mismatches) {
+    // Only an exact-store price can wait for review. Everything else is refused.
+    const events = new Set([...incoming.values()].filter((e) => e.sku === sku).map((e) => e.line));
+    for (const line of events) {
+      const raw = rows[line - 1], row = Object.fromEntries(HELD_FIELDS.filter((k) => raw[k] != null && raw[k] !== "").map((k) => [k, raw[k]]));
+      const code = clean(row.itemId ?? raw.internet);
+      if (["scanner", "import"].includes(channel) && known.some((k) => k.sku === sku) && /^\d{9}$/.test(code))
+        held.push({ id: "held-" + (await digest(JSON.stringify(row))), sku, kind: "held", code, at, source: clean(raw.source, 200), payload: JSON.stringify({ channel, row: { ...row, itemId: code } }) });
+    }
     for (const line of lineBySku.get(sku) || [])
-      issues.push({ line, reason: "Conflicting identifier for SKU " + sku + ". Check the product variant." });
+      issues.push({ line, reason: "Conflicting identifier for SKU " + sku + ". " + (held.some((h) => h.sku === sku) ? "Held for review." : "Check the product variant.") });
     catalog.delete(sku);
     for (const [key, id] of ids) if (id.sku === sku) ids.delete(key);
     for (const [key, event] of incoming) if (event.sku === sku) incoming.delete(key);
     for (let i = web.length - 1; i >= 0; i--) if (web[i].sku === sku) web.splice(i, 1);
   }
   const data = [...catalog.values()];
-  let events = [...incoming.values()];
+  let events = [...incoming.values()].map(({ line, ...e }) => e);
   storeSet.clear();
   for (const event of events) storeSet.add(event.store);
   allowed = JSON.stringify([...catalog.keys()]);
@@ -653,6 +686,7 @@ export async function ingest(
         ),
       );
   }
+  for (let i = 0; i < held.length; i += 40) statements.push(put(db, "discovery_history", held.slice(i, i + 40)));
   add("product_identifiers", [...ids.values()]);
   let webCodes = web.length
     ? await all(
@@ -859,6 +893,7 @@ export async function ingest(
     observed: count("price_observations"),
     discoveries: count("discovery_history"),
     changed,
+    held: held.length,
     issues,
   };
 }

@@ -1,110 +1,37 @@
 "use client";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Bell, Bookmark, ChevronDown, ChevronRight, ClipboardCheck, ClipboardPlus, Database, Download, ExternalLink, FileSearch, History, LoaderCircle, LocateFixed, LockKeyhole, Map as MapIcon, MapPin, Menu, Navigation, Radar, RefreshCw, Route, ScanBarcode, Search, Settings2, Star, Store, Tags } from "lucide-react";
 import Cloud from "./cloud";
-import PriceRadar from "./radar";
 import Discovery from "./discovery";
-import { useState, useEffect, useMemo, useRef } from "react";
-import {
-  LayoutDashboard,
-  Tags,
-  Store,
-  Map as MapIcon,
-  ScanBarcode,
-  Layers3,
-  Bookmark,
-  History,
-  Route,
-  ClipboardCheck,
-  ChartNoAxesColumn,
-  Database,
-  Activity,
-  Settings2,
-  MapPin,
-  Search,
-  ChevronDown,
-  ChevronRight,
-  ScanLine,
-  Bell,
-  Menu,
-  LockKeyhole,
-  Star,
-  LocateFixed,
-  Navigation,
-  ArrowUpRight,
-  Check,
-  Download,
-  RefreshCcw,
-  LoaderCircle,
-  ShieldCheck,
-  Upload,
-  Clock,
-  Percent,
-  SquareStack,
-  Radio,
-  Expand,
-  Target,
-  Coins,
-  Tag,
-  Shield,
-  FolderOpen,
-  CheckCheck,
-  FileSearch,
-  SlidersHorizontal,
-  ExternalLink,
-  TriangleAlert,
-  TrendingDown,
-  Boxes,
-  Radar,
-  Scan,
-  CalendarClock,
-} from "lucide-react";
 import Geo, { directions } from "./geo";
-import {
-  Scanner,
-  Verify,
-  Modal,
-  post,
-  Photo,
-  Badge,
-  Metric,
-  Empty,
-  date,
-  num,
-  usd,
-  ago,
-  place,
-  download,
-} from "./common";
-import { Trips, Stats, Bulk, Activity as Job } from "./tools";
-import { Board, Detail, Checks } from "./deals";
-import { summarize, score, labels, kOf, DAY, radii } from "../lib/engine.mjs";
-const nav = [
-  ["Dashboard", LayoutDashboard],
-  ["Penny Leads", Coins],
-  ["Hidden Clearance", Tags],
-  ["Store Explorer", Store],
-  ["Interactive Map", MapIcon],
-  ["SKU Scanner", ScanBarcode],
-  ["Import Scanner Data", Layers3],
-  ["Watchlist", Bookmark],
-  ["Price History", History],
-  ["Trip Planner", Route],
-  ["Verification History", ClipboardCheck],
-  ["Analytics", ChartNoAxesColumn],
-  ["Data Sources", Database],
-  ["Review Activity", Activity],
-  ["Settings", Settings2],
-];
-function Logo() {
-  return (
-    <div className="logo">
-      <img alt="" src="/favicon.svg" />
-      <div>
-        <b>PennyScope</b>
-        <span>CLEARANCE TRACKER</span>
-      </div>
-    </div>
-  );
+import PriceRadar, { Entry } from "./radar";
+import { Scanner, Verify, Modal, post, Photo, Empty, date, num, usd, ago, place, download } from "./common";
+import { Stats, Activity as Job } from "./tools";
+import { Board, Checks } from "./deals";
+import { Browse, FilterSheet, Watchlist, startFilters } from "./browse";
+import { Item } from "./item";
+import { Trip } from "./trip";
+import { Update } from "./update";
+import { buildDeals, isPenny } from "../lib/deals.mjs";
+import { summarize, kOf, DAY, radii } from "../lib/engine.mjs";
+
+const views = {
+  deals: ["Deals", Tags], stores: ["Stores", Store], trip: ["Trip", Route], more: ["More", Menu],
+  update: ["Update prices", RefreshCw, "Scan, import, and review held prices"], log: ["Log a price", ClipboardPlus, "Save a shelf tag or register price"],
+  barcode: ["Barcode lookup", ScanBarcode, "Find a product with the camera or a number"], watch: ["Saved items", Bookmark, "Items you are watching"],
+  checks: ["Register checks", ClipboardCheck, "What you checked and how it turned out"], history: ["All saved prices", History, "Every store and SKU on file"],
+  radar: ["Recheck radar", Radar, "Price changes and review of saved records"], data: ["Data and activity", Database, "Sources, reviews and failures"], settings: ["Settings", Settings2, "Area, driving cost and backup"],
+};
+const TABS = ["deals", "stores", "trip", "more"], EXTRA = Object.keys(views).filter((k) => !TABS.includes(k));
+
+// Every screen has its own address, so Back and links work.
+const toHash = (v, sku = "", store = "", text = "") => "#/" + [v, sku, store].filter(Boolean).map(encodeURIComponent).join("/") + (text ? "?q=" + encodeURIComponent(text) : "");
+function readHash() {
+  const [path, query] = location.hash.replace(/^#\//, "").split("?"), [view, sku = "", store = ""] = path.split("/").map((v) => { try { return decodeURIComponent(v); } catch { return ""; } });
+  const text = new URLSearchParams(query).get("q") || "";
+  return view === "item" && /^\d{6,10}$/.test(sku) ? { view, sku, store, text } : { view: Object.hasOwn(views, view) ? view : "deals", sku: "", store: "", text };
 }
+const Logo = () => <span className="logo"><img alt="" src="/favicon.svg" /><b>PennyScope</b></span>;
 function LocationForm({ d, save, locate, toast }) {
   const [zip, set] = useState(d.settings.zip),
     [radius, choose] = useState(d.settings.radius);
@@ -164,6 +91,7 @@ function LocationForm({ d, save, locate, toast }) {
     </form>
   );
 }
+
 function QuickSearch({ term, initial, open, toast, go }) {
   const [v, edit] = useState(term || ""),
     [rows, set] = useState(null),
@@ -196,15 +124,15 @@ function QuickSearch({ term, initial, open, toast, go }) {
           edit(e.target.value);
         }}
       />
-      {rows?.length === 0 ? (
+      {!rows ? <p>Searching...</p> : rows.length === 0 ? (
         <Empty>
           No catalog match.{" "}
-          <button className="text" onClick={() => go(6, v)}>
+          <button className="text" onClick={() => go("update", "", "", v)}>
             Add this identifier
           </button>
         </Empty>
       ) : (
-        rows?.slice(0, 50).map((p) => (
+        rows.slice(0, 50).map((p) => (
           <button
             className="line left"
             key={p.sku}
@@ -237,163 +165,112 @@ function QuickSearch({ term, initial, open, toast, go }) {
     </div>
   );
 }
+
 export default function App() {
-  const [d, data] = useState(null),
-    [raw, replace] = useState([]),
-    [page, setPage] = useState(0),
-    [modal, setModal] = useState(""),
-    [msg, notify] = useState(""),
-    [issue, error] = useState(""),
-    [init, status] = useState("Opening private workspace…"),
-    [loaded, ready] = useState(false),
-    [item, inspect] = useState(null),
-    [preset, prefill] = useState(""),
-    [selection, select] = useState([]),
-    [storepick, focus] = useState(""),
-    [working, run] = useState(null),
-    [older, history] = useState(false),
-    [historyBusy, fetching] = useState(false),
-    [sterm, search] = useState(""),
-    [checking, setCheck] = useState(null),
-    [clock, tick] = useState(0),
-    [refresh, workingOn] = useState(false);
-  const coords = useRef(null),
-    started = useRef(false),
-    active = useRef(false),
-    token = useRef(0),
-    temp = useRef(),
-    sequence = useRef(0);
-  function toast(m) {
-    notify(m);
-    clearTimeout(temp.current);
-    temp.current = setTimeout(() => notify(""), 4500);
+  const [d, data] = useState(null), [raw, setRaw] = useState(null), [sales, setSales] = useState([]), [pairs, setPairs] = useState(null);
+  const [nav, setNav] = useState({ view: "deals", sku: "", store: "", text: "" }), [f, setF] = useState(startFilters);
+  const [modal, setModal] = useState(""), [msg, notify] = useState(""), [issue, error] = useState(""), [init, status] = useState("Opening PennyScope...");
+  const [find, setFind] = useState(""), [checking, setCheck] = useState(null), [working, run] = useState(null), [busy, setBusy] = useState(false), [clock, tick] = useState(0), [map, showMap] = useState(false), [version, bump] = useState(0);
+  const coords = useRef(null), active = useRef(false), token = useRef(0), timer = useRef(), scroll = useRef({}), here = useRef("");
+  const close = () => setModal("");
+  function toast(m) { notify(m); clearTimeout(timer.current); timer.current = setTimeout(() => notify(""), 4500); }
+  function go(view, sku, store, text) { close(); const next = toHash(view, sku, store, text); if (next === location.hash) window.scrollTo(0, 0); else location.hash = next; }
+  function open(sku, store = "", swap = false) {
+    close();
+    const next = toHash("item", sku, store || f.store || d?.stores[0]?.store);
+    if (swap) { history.replaceState(history.state, "", next); setNav(readHash()); window.scrollTo(0, 0); } else location.hash = next;
   }
-  async function load(area = coords.current, withHistory = older) {
-    let n = ++token.current;
+  const catalog = (text = "") => { setFind(text); setModal("Search every saved SKU"); };
+
+  async function load(area = coords.current) {
+    const n = ++token.current;
     try {
-      let snap = await post("snapshot", area || {});
+      const [snap, deals] = await Promise.all([post("snapshot", area || {}), post("deals", area || {})]);
       if (n !== token.current) return;
-      data(snap);
-      ready(false);
-      error("");
-      let after = null,
-        list = [];
-      do {
-        const p = await post("pairs", {
-          stores: snap.stores.map((s) => s.store),
-          history: withHistory,
-          after,
-        });
-        if (n !== token.current) return;
-        list.push(...p.rows);
-        after = p.next;
-        status("Reading observations · " + num(list.length));
-      } while (after && list.length < 100000);
-      if (after) toast("Showing the first 100,000 pairs. Narrow the area.");
-      for (let w of snap.watch
-        .filter(
-          (w) =>
-            snap.stores.some((s) => s.store === w.store) &&
-            !list.some((r) => kOf(r) === kOf(w)),
-        )
-        .slice(0, 80)) {
-        const detail = await post("product", w);
-        let p = detail.product;
-        if (p)
-          list.push({
-            ...p,
-            ...w,
-            at: 0,
-            online: null,
-            web: p.online,
-            source: p.source,
-          });
+      data(snap); setRaw(deals); setSales(deals.sales); setPairs(null); error(""); bump((v) => v + 1); tick(Date.now());
+    } catch (e) { if (n === token.current) error(e.message); }
+  }
+  // Sales used to live in one browser. Move them to the account once, then clear them here.
+  async function moveSales() {
+    try {
+      const keys = Object.keys(localStorage).filter((k) => k.startsWith("pennyscope:sales:v1:"));
+      for (const k of keys) {
+        const list = JSON.parse(localStorage.getItem(k) || "[]").filter((s) => s?.sku && Number.isSafeInteger(s.sold) && s.sold > 0 && s.at > 0);
+        if (list.length) setSales((await post("sales", { sales: list.slice(-100).map(({ sku, sold, retail, at }) => ({ sku, sold, retail, at })) })).sales);
+        localStorage.removeItem(k);
       }
-      if (n !== token.current) return;
-      replace(list);
-      ready(true);
-      history(withHistory);
-      if (
-        !active.current &&
-        snap.jobs.some((j) => ["running", "retry", "queued"].includes(j.state))
-      )
-        review(
-          snap.jobs.find((j) =>
-            ["running", "retry", "queued"].includes(j.state),
-          ),
-        );
-    } catch (e) {
-      error(e.message);
-      toast(e.message);
-    }
+    } catch {}
   }
   async function boot() {
     try {
       error("");
       let a = await post("bootstrap");
-      while (!a.ready) {
-        status("Importing saved evidence · " + a.page + " / " + a.pages);
-        a = await post("bootstrap");
-      }
+      while (!a.ready) { status("Loading saved prices, " + a.page + " of " + a.pages); a = await post("bootstrap"); }
       await load();
-    } catch (e) {
-      error(e.message);
-    }
+      await moveSales();
+    } catch (e) { error(e.message); }
   }
   useEffect(() => {
-    if (!started.current) {
-      started.current = true;
-      boot();
-    }
-    const key = (e) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === "k") {
-        e.preventDefault();
-        setModal("Search catalog");
-      }
-    };
-    window.addEventListener("keydown", key);
-    const timer = setInterval(() => tick(Date.now()), 60000);
-    return () => {
-      window.removeEventListener("keydown", key);
-      clearInterval(timer);
-    };
+    boot();
+    window.history.scrollRestoration = "manual";
+    const move = () => { close(); setNav(readHash()); };
+    const keep = () => { scroll.current[here.current] = window.scrollY; };
+    const key = (e) => { if ((e.metaKey || e.ctrlKey) && e.key === "k") { e.preventDefault(); catalog(""); } };
+    here.current = location.hash; setNav(readHash());
+    window.addEventListener("hashchange", move); window.addEventListener("scroll", keep, { passive: true }); window.addEventListener("keydown", key);
+    const minute = setInterval(() => { if (!document.hidden) tick(Date.now()); }, 60000);
+    return () => { window.removeEventListener("hashchange", move); window.removeEventListener("scroll", keep); window.removeEventListener("keydown", key); clearInterval(minute); };
   }, []);
-  useEffect(() => {
-    if (d && loaded && [8, 9].includes(page) && !older && !historyBusy) {
-      fetching(true);
-      load(coords.current, true).finally(() => fetching(false));
-    }
-  }, [page, loaded]);
+  useEffect(() => { here.current = location.hash; window.scrollTo(0, nav.view === "deals" ? scroll.current[location.hash] || 0 : 0); }, [nav]);
+
+  const stores = d?.stores ?? [];
+  const built = useMemo(() => (raw ? buildDeals({ ...raw, sales }, Math.max(raw.now, clock)) : null), [raw, sales, clock]);
   const watch = useMemo(() => new Set(d?.watch.map(kOf)), [d?.watch]);
-  const ranked = useMemo(
-    () => (d ? summarize(raw, d.visits, d.stores) : []),
-    [raw, d?.visits, d?.stores, clock],
-  );
-  const signals = useMemo(
-      () => ranked.filter((x) => [1, 2, 3, 4].includes(x.label)),
-      [ranked],
-    ),
-    deals = useMemo(
-      () => ranked.filter((x) => [5, 6].includes(x.label)),
-      [ranked],
-    );
-  const stores = useMemo(
-    () =>
-      d
-        ? d.stores.map((s) => ({
-            ...s,
-            ...d.stats.find((t) => s.store === t.store),
-            flags: signals.filter((r) => r.store === s.store).length,
-            sales: deals.filter((r) => r.store === s.store).length,
-            favorite: d.settings.favorites.includes(s.store),
-          }))
-        : [],
-    [d, signals, deals],
-  );
-  const initial = storepick || selection[0] || stores[0]?.store || "";
-  const [exporting, setExporting] = useState(false);
+  const ranked = useMemo(() => (d && pairs ? summarize(pairs, d.visits, d.stores) : []), [pairs, d]);
+  const counts = useMemo(() => {
+    const m = {};
+    for (const i of built?.items ?? []) for (const r of i.rows) if (!r.aside && (isPenny(r) || r.kind === "clearance")) { m[r.store] ??= { penny: 0, sale: 0 }; m[r.store][isPenny(r) ? "penny" : "sale"]++; }
+    return m;
+  }, [built]);
+  // The full list is large, so it loads only on the screen that shows it.
+  useEffect(() => {
+    if (nav.view !== "history" || !d || pairs) return;
+    let live = true;
+    (async () => {
+      try {
+        const list = []; let after = null;
+        do { const p = await post("pairs", { stores: d.stores.map((s) => s.store), history: true, after }); if (!live) return; list.push(...p.rows); after = p.next; } while (after && list.length < 100000);
+        setPairs(list);
+      } catch (e) { toast(e.message); }
+    })();
+    return () => { live = false; };
+  }, [nav.view, d, pairs]);
+
+  async function save(patch) {
+    try {
+      const settings = await post("settings", patch);
+      if (patch.zip) { coords.current = null; close(); setF({ ...f, store: "" }); await load(null); } else data((a) => ({ ...a, settings }));
+      toast("Saved");
+    } catch (e) { toast(e.message); }
+  }
+  async function locateMe(c, r) { coords.current = { coords: c, radius: r }; close(); setF({ ...f, store: "" }); await load(coords.current); }
+  async function toggle(r) {
+    try {
+      const add = !watch.has(kOf(r));
+      await post("watch", { sku: r.sku, store: r.store, save: add });
+      data((x) => ({ ...x, watch: add ? x.watch.concat({ store: r.store, sku: r.sku }) : x.watch.filter((y) => kOf(y) !== kOf(r)) }));
+      toast(add ? "Saved" : "Removed");
+      if (add && !built?.items.some((i) => i.sku === r.sku)) setRaw(await post("deals", coords.current || {}));
+    } catch (e) { toast(e.message); }
+  }
+  async function check(v) {
+    try {
+      await post("verify", { store: v.store, sku: v.sku, outcome: v.outcome, note: v.note, file: v.file, price: v.price, mi: v.mi });
+      close(); toast("Result saved"); await load();
+    } catch (e) { toast(e.message); }
+  }
   async function exportMissing(ids) {
-    setExporting(true);
+    setBusy(true);
     try {
       const { skus, gaps } = await post("scan-list", { stores: ids });
       if (!skus.length) return toast("Every selected pair has a recent local price.");
@@ -403,114 +280,26 @@ export default function App() {
     } catch (e) {
       toast(e.message);
     } finally {
-      setExporting(false);
+      setBusy(false);
     }
   }
-  function go(n, p = "", id = "") {
-    setPage(n);
-    setModal("");
-    prefill(p);
-    focus(id);
-    window.scrollTo(0, 0);
-  }
-  function close() {
-    setModal("");
-    sequence.current++;
-  }
-  async function save(patch) {
-    try {
-      const settings = await post("settings", patch);
-      if (patch.zip) {
-        coords.current = null;
-        select([]);
-        focus("");
-        replace([]);
-        close();
-        await load(null, [8, 9].includes(page));
-      } else data((a) => ({ ...a, settings }));
-      toast("Preferences saved");
-    } catch (e) {
-      toast(e.message);
-    }
-  }
-  async function open(sku, store) {
-    if (!store) return toast("Choose a store in your area first.");
-    const id = ++sequence.current;
-    try {
-      const p = await post("product", { sku, store });
-      if (sequence.current !== id) return;
-      if (!p.product) return toast("Catalog match unavailable");
-      let current = p.others.find((x) => x.store === store) || {
-        store,
-        sku,
-        at: 0,
-        source: p.product.source,
-      };
-      let row =
-        ranked.find((r) => kOf(r) === store + "/" + sku) ||
-        summarize(
-          [{ ...p.product, web: p.product.online, online: null, ...current }],
-          p.visits,
-          stores,
-        )[0];
-      inspect({ r: row, product: p });
-      setModal("Product evidence");
-    } catch (e) {
-      toast(e.message);
-    }
-  }
-  async function toggle(r) {
-    try {
-      let add = !watch.has(kOf(r));
-      await post("watch", { sku: r.sku, store: r.store, save: add });
-      data((x) => ({
-        ...x,
-        watch: add
-          ? x.watch.concat({ store: r.store, sku: r.sku })
-          : x.watch.filter((y) => kOf(y) !== kOf(r)),
-      }));
-      if (add && !ranked.some((x) => kOf(x) === kOf(r)))
-        replace((a) => a.concat(r));
-      toast(add ? "Saved to watchlist" : "Removed from watchlist");
-    } catch (e) {
-      toast(e.message);
-    }
-  }
-  async function check(v) {
-    try {
-      await post("verify", {
-        store: v.store,
-        sku: v.sku,
-        outcome: v.outcome,
-        note: v.note,
-        file: v.file,
-        price: v.price,
-        mi: v.mi,
-      });
-      close();
-      toast("Field check saved");
-      await load();
-    } catch (e) {
-      toast(e.message);
-    }
-  }
+
   async function review(job = null, mode = "full") {
     if (active.current) return;
     active.current = true;
-    close();
     try {
       let j =
         job ||
         (await post("scan", {
           mode,
-          stores: selection.length ? selection : stores.map((s) => s.store),
+          stores: d.stores.map((s) => s.store),
         }));
       run(j);
       let retries = 0;
       while (["running", "queued", "retry"].includes(j.state)) {
         if (j.state === "retry") {
           if (++retries > 5)
-            throw Error("Review paused after retries. See Review Activity.");
+            throw Error("Review paused after retries. See Data and activity.");
           await new Promise((r) => setTimeout(r, 1200));
         }
         j = await post("advance", { id: j.id });
@@ -520,14 +309,14 @@ export default function App() {
       toast("Review finished · " + num(j.covered) + " recent records");
     } catch (e) {
       toast(e.message);
-      error(e.message);
     } finally {
       active.current = false;
       run(null);
     }
   }
+
   async function backup() {
-    workingOn(true);
+    setBusy(true);
     try {
       const tables = (await (await fetch("/api/export")).json()).tables;
       const files = {};
@@ -551,517 +340,65 @@ export default function App() {
     } catch (e) {
       toast(e.message);
     } finally {
-      workingOn(false);
+      setBusy(false);
     }
   }
+
   useEffect(() => {
-    if (!loaded || !d?.settings?.increment) return;
-    const runIfDue = () => {
-      if (
-        active.current ||
-        document.visibilityState !== "visible" ||
-        !stores.length
-      )
-        return;
+    if (!d?.settings?.increment) return;
+    const due = () => {
+      if (active.current || document.visibilityState !== "visible" || !d.stores.length) return;
       const last = d.jobs.find((j) => j.state.startsWith("complete"));
-      if (!last || Date.now() - last.updated >= d.settings.increment * 3600000)
-        review(null, "incremental");
+      if (!last || Date.now() - last.updated >= d.settings.increment * 3600000) review(null, "incremental");
     };
-    const task = setInterval(runIfDue, 60000);
-    document.addEventListener("visibilitychange", runIfDue);
-    return () => {
-      clearInterval(task);
-      document.removeEventListener("visibilitychange", runIfDue);
-    };
-  }, [d, loaded, selection]);
-  if (!d || (!loaded && !raw.length && !issue))
-    return (
-      <div className="boot">
-        <Logo />
-        {issue ? (
-          <>
-            <p>{issue}</p>
-            <button onClick={boot} className="primary">
-              Retry
-            </button>
-          </>
-        ) : (
-          <p className="row">
-            <LoaderCircle className="spin" />
-            {init}
-          </p>
-        )}
-      </div>
-    );
-  const menu = (
+    const task = setInterval(due, 60000);
+    document.addEventListener("visibilitychange", due);
+    return () => { clearInterval(task); document.removeEventListener("visibilitychange", due); };
+  }, [d]);
+
+  if (!d || !built)
+    return <div className="boot"><Logo />{issue ? <><p>{issue}</p>{/sign in/i.test(issue) && <a className="primary" target="_top" href="/signin-with-chatgpt?return_to=/">Sign in with ChatGPT</a>}<button onClick={boot} className={/sign in/i.test(issue) ? "secondary" : "primary"}>Retry</button></> : <p className="row"><LoaderCircle className="spin" />{init}</p>}</div>;
+
+  const view = nav.view, initial = f.store || stores[0]?.store || "", last = Math.max(0, ...d.stats.map((s) => s.last || 0));
+  const area = () => setModal("Search area"), tab = TABS.includes(view) ? view : view === "item" ? "deals" : "more";
+  const row = (k) => { const [name, I, hint] = views[k]; return <button key={k} className="line left" onClick={() => go(k)}><I /><span className="grow"><b>{name}</b><small>{hint}</small></span>{k === "update" && raw.held > 0 && <i className="tag off">{raw.held} to review</i>}<ChevronRight size={16} /></button>; };
+  const areaForm = <LocationForm d={d} save={save} toast={toast} locate={locateMe} />;
+  let content;
+  if (view === "deals") content = <Browse built={built} stores={stores} f={f} set={setF} open={open} held={raw.held} catalog={catalog} go={(v) => (v === "filter" ? setModal("Filter") : go(v))} />;
+  else if (view === "item") content = <Item key={nav.sku} sku={nav.sku} store={nav.store} version={version} {...{ stores, sales, setSales, watch, toggle, open, toast }} verify={(v) => { setCheck(v); setModal("Record result"); }} onPhoto={(sku, image) => setRaw((r) => ({ ...r, products: r.products.map((p) => (p.sku === sku ? { ...p, image } : p)) }))} />;
+  else if (view === "stores") content = (
     <>
-      <div className="brand">
-        <Logo />
-        
-      </div>
-      <nav>
-        {nav.map(([n, I], i) => (
-          <div key={n}>
-            {[0, 5, 10, 12].includes(i) && (
-              <div className="navtitle">
-                {{ 0: "Overview", 5: "Tools", 10: "Insights", 12: "System" }[i]}
-              </div>
-            )}
-            <button
-              onClick={() => go(i)}
-              className={i === page ? "chosen" : ""}
-            >
-              <I />
-              {n}
-              {i === 7 && watch.size > 0 && (
-                <span className="count">{watch.size}</span>
-              )}
-            </button>
+      <div className="row wrap"><button className="secondary" onClick={area}><MapPin />{d.center.zip || "My location"}, {coords.current?.radius || d.settings.radius} mi</button><button className="secondary" aria-expanded={map} onClick={() => showMap(!map)}><MapIcon />{map ? "Hide map" : "Map"}</button></div>
+      {map && <section className="panel"><Geo key={d.center.lat + ":" + d.center.lon} stores={stores.map((s) => ({ ...s, ...d.stats.find((t) => t.store === s.store) }))} radius={coords.current?.radius || d.settings.radius} center={d.center} open={(s) => { setF({ ...f, store: s.store, q: "" }); go("deals"); }} full /></section>}
+      {!stores.length && <Empty>No stores in this area. Try a larger radius.</Empty>}
+      <section className="panel">{[...stores].sort((a, b) => d.settings.favorites.includes(b.store) - d.settings.favorites.includes(a.store) || a.mi - b.mi).map((s) => {
+        const stat = d.stats.find((t) => t.store === s.store), c = counts[s.store] ?? { penny: 0, sale: 0 }, fav = d.settings.favorites.includes(s.store);
+        return (
+          <div className="storeline" key={s.store}>
+            <button className="grow left" onClick={() => { setF({ ...f, store: s.store, q: "" }); go("deals"); }}><b>{s.name}</b><small>{s.mi.toFixed(1)} mi · {c.penny} penny {c.penny === 1 ? "lead" : "leads"} · {c.sale} clearance · {stat?.last ? "" + ago(stat.last) : "never scanned"}</small></button>
+            <button className={"icon " + (fav ? "on" : "")} aria-label={(fav ? "Remove favorite " : "Favorite ") + s.name} aria-pressed={fav} onClick={() => save({ favorites: fav ? d.settings.favorites.filter((x) => x !== s.store) : [...d.settings.favorites, s.store] })}><Star fill={fav ? "currentColor" : "none"} /></button>
+            <a className="icon" href={directions(s)} aria-label={"Directions to " + s.name} target="_blank" rel="noreferrer"><Navigation /></a>
+            <details><summary>Address and hours</summary><p>{s.address}, {s.city}, {s.state} {s.zip}<br />{s.hours || "Hours unknown"}. Check holidays. <a target="_blank" rel="noreferrer" href={s.link}>Store page</a></p><button className="text" disabled={busy} onClick={() => exportMissing([s.store])}>Download SKUs to rescan</button></details>
           </div>
-        ))}
-      </nav>
-      <div className="private">
-        <LockKeyhole />
-        Owner private
-      </div>
+        );
+      })}</section>
+      <p>Map data from the U.S. Census Bureau and <a href="https://www.geonames.org/" target="_blank" rel="noreferrer">GeoNames</a>.</p>
     </>
   );
-  const last = Math.max(...stores.map((s) => s.last || 0), 0);
-  const area = () => setModal("Search area"),
-    catalog = () => {
-      prefill("");
-      setModal("Search catalog");
-    },
-    near = (s) => {
-      go(1, "", s.store);
-    };
-  const props = { stores, open, toggle, watch };
-  const deep = deals.filter((r) => r.label === 5),
-    fresh = stores.reduce((n, s) => n + (s.fresh || 0), 0),
-    pricesKnown = stores.reduce((n, s) => n + (s.prices || 0), 0),
-    scopePairs = stores.length * d.catalog.n;
-  const highest = [...signals, ...deals].sort(
-    (a, b) =>
-      b.trip - a.trip ||
-      Number(!!b.image) - Number(!!a.image) ||
-      b.base - a.base,
-  );
-  const top = [];
-  for (const r of highest) {
-    if (!top.some((x) => x.sku === r.sku)) top.push(r);
-    if (top.length === 6) break;
-  }
-  const storeView = stores
-    .filter(
-      (s) =>
-        page !== 3 ||
-        [s.name, s.city, s.state, s.store, s.zip]
-          .join(" ")
-          .toLowerCase()
-          .includes(sterm.toLowerCase()),
-    )
-    .sort((a, b) => Number(b.favorite) - Number(a.favorite) || a.mi - b.mi);
-  const activity = d.jobs.find((j) => j.state === "complete");
-  const summary = [
-    "Local price signals and store coverage",
-    "Local flags and price checks from the last 24 hours",
-    "Discounts supported by two local price fields",
-    "Choose one or more stores for your next review",
-    "Straight-line distance from the search center",
-    "Look up a product at the exact store",
-    "Add identifiers and compare saved evidence",
-    "Products saved in this search area",
-    "Current and historical observations",
-    "Compare stops and save a field guide",
-    "Recorded field outcomes across stores",
-    "Measured outcomes and coverage",
-    "Sources, observation dates and access limits",
-    "Saved evidence reviews and feed attempts",
-    "Search, cost and refresh preferences",
-  ];
-  const scanBtn = (
-    <button
-      className="primary"
-      disabled={!!working || !stores.length || !loaded}
-      onClick={() => setModal("Review data")}
-    >
-      {working ? <LoaderCircle className="spin" /> : <ScanLine />}
-      {working ? "Reviewing…" : "Review data"}
-    </button>
-  );
-  const geo = (
-    <Geo
-      key={d.center.lat + ":" + d.center.lon + ":" + d.settings.radius}
-      stores={stores}
-      radius={coords.current?.radius || d.settings.radius}
-      center={d.center}
-      open={near}
-      full={page === 4}
-    />
-  );
-  const storeList = (
-    <section className="panel nearby">
-      <div className="panelhead">
-        <h2>Nearby stores</h2>
-        <button onClick={() => go(3)} className="text">
-          View all
-        </button>
-      </div>
-      <div className="storelines">
-        {!stores.length ? (
-          <Empty>
-            No directory locations in this radius.{" "}
-            <button className="text" onClick={area}>
-              Change area
-            </button>
-          </Empty>
-        ) : (
-          storeView.slice(0, 5).map((s) => (
-            <button className="near" key={s.store} onClick={() => near(s)}>
-              <span className="storeicon">
-                <Store />
-              </span>
-              <div className="grow left">
-                <b>{s.name}</b>
-                <small>
-                  #{s.store} · {s.mi.toFixed(1)} mi
-                </small>
-              </div>
-              <span className="flagcount">
-                {loaded ? num(s.flags) : "…"} <small>signals</small>
-              </span>
-              <ChevronRight />
-            </button>
-          ))
-        )}
-      </div>
-    </section>
-  );
-  let content;
-  switch (page) {
-    case 0:
-      content = (
-        <>
-          {d.ownerSources ? <PriceRadar key={d.settings.zip+"/"+d.settings.radius} d={d} open={open} reload={()=>load()} upload={()=>go(6)}/> : <>
-          <Cloud key={d.settings.zip+"/"+d.settings.radius} d={d} open={open} reload={()=>load()}/>
-          <details className="panel pad"><summary>Optional desktop scanner</summary><Discovery key={d.settings.zip+"-"+d.settings.radius} d={d} open={open} reload={()=>load()} gps={!!coords.current} area={area}/></details></>}
-          <section className="panel pad stack" aria-label="Price coverage">
-            <div className="between wrap">
-              <div><h2>Price coverage</h2><small>{d.feedConfigured ? "A price feed is configured. Check its status in Data Sources." : "Counts cover the area selected on the map. The radar uses your saved ZIP."}</small></div>
-              <button className="secondary" onClick={() => go(6)}><Upload /> Import scanner export</button>
-            </div>
-            <div className="fields">
-              <div><small>Store and SKU pairs</small><strong>{num(scopePairs)}</strong></div>
-              <div><small>Recent observations</small><strong>{num(fresh)}</strong></div>
-              <div><small>Recent local prices</small><strong>{num(pricesKnown)} / {num(scopePairs)}</strong></div>
-              <div><small>Missing recent prices</small><strong>{num(Math.max(0, scopePairs - pricesKnown))}</strong></div>
-            </div>
-            <p>Observations can contain flags without a price. Local prices include recent price observations and field checks from the past 24 hours. Counts cover this search area.</p>
-          </section>
-          <div className="metrics">
-            <Metric
-              title="Penny signals"
-              value={signals.length}
-              detail={
-                signals.filter((x) => x.located).length + " with aisle & bay"
-              }
-              icon={Coins}
-              color="orange"
-              onClick={() => go(1)}
-            />
-            <Metric
-              title="Deep clearance"
-              value={deep.length}
-              detail="75% off or more"
-              icon={Tags}
-              color="purple"
-              onClick={() => go(2)}
-            />
-            <Metric
-              title="Register verified"
-              value={signals.filter((x) => x.label === 1).length}
-              detail="Past 24 hours"
-              icon={ShieldCheck}
-              color="mint"
-              onClick={() => go(10)}
-            />
-            <Metric
-              title="Stores nearby"
-              value={stores.length}
-              detail={
-                stores.filter((s) => s.fresh).length + " with recent data"
-              }
-              icon={Store}
-              color="blue"
-              onClick={() => go(3)}
-            />
-          </div>
-          <div className="overview">
-            <section className="panel map">
-              <div className="panelhead">
-                <h2>Store map</h2>
-                <button
-                  onClick={() => go(4)}
-                  className="text light"
-                  aria-label="Expand map"
-                >
-                  <Expand />
-                </button>
-              </div>
-              {geo}
-            </section>
-            {storeList}
-          </div>
-          <Board {...props} home rows={top} expand={() => go(1)} />
-          <p className="caption">
-            Heuristic rankings · {num(fresh)} recent observations across{" "}
-            {num(stores.length * d.catalog.n)} store and SKU pairs. A flag alone
-            does not verify a penny price.
-          </p>
-        </>
-      );
-      break;
-    case 1:
-    case 2:
-    case 7:
-    case 8:
-      content = (
-        <>
-          {page === 1 && (
-            <div className="notice">
-              <InfoIcon />A flag can mean a missing clearance price. Check the
-              exact item in store before relying on it.
-            </div>
-          )}
-          {(page === 8 || page === 7) && (
-            <button className="secondary self" onClick={catalog}>
-              <Search />
-              Search {num(d.catalog.n)} catalog SKUs
-            </button>
-          )}
-          <Board
-            key={page + storepick}
-            keyName={page}
-            {...props}
-            rows={
-              page === 1
-                ? signals
-                : page === 2
-                  ? deals
-                  : page === 7
-                    ? ranked.filter((x) => watch.has(kOf(x)))
-                    : ranked.slice()
-            }
-            initial={storepick}
-          />
-        </>
-      );
-      break;
-    case 3:
-      content = (
-        <>
-          <div className="panel pad between wrap">
-            <input
-              type="search"
-              placeholder="Store name, number or ZIP"
-              value={sterm}
-              onChange={(e) => search(e.target.value)}
-            />
-            <button
-              className="text"
-              onClick={() =>
-                select(selection.length ? [] : stores.map((s) => s.store))
-              }
-            >
-              {selection.length
-                ? "Clear " + selection.length + " selected"
-                : "Select all " + stores.length}
-            </button>
-            <button
-              className="text"
-              onClick={() =>
-                select(stores.filter((s) => s.favorite).map((s) => s.store))
-              }
-            >
-              Select favorites
-            </button>
-          </div>
-          <section className="panel pad stack">
-            <h3>Price checks due</h3>
-            <div>Get one SKU per line for your scanner. Each SKU lacks a clear local price in the last 24 hours at one or more chosen stores. Recent penny and clearance leads come first.</div>
-            <div className="between wrap">
-              <small>Includes unverified IDs. Import results in Import Scanner Data.</small>
-              <button className="primary" disabled={exporting || !stores.length}
-                onClick={() => exportMissing(selection.length ? selection : stores.map(s => s.store))}>
-                {exporting ? "Preparing…" : "Download TXT · " + (selection.length || stores.length) + " stores"}
-              </button>
-            </div>
-          </section>
-          <div className="branches">
-            {storeView.map((s) => (
-              <section className="panel pad stack" key={s.store}>
-                <div className="row">
-                  <input
-                    aria-label={"Select " + s.name}
-                    type="checkbox"
-                    checked={selection.includes(s.store)}
-                    onChange={(e) =>
-                      select(
-                        e.target.checked
-                          ? [...selection, s.store]
-                          : selection.filter((x) => x !== s.store),
-                      )
-                    }
-                  />
-                  <div className="grow">
-                    <h3>
-                      {s.name} #{s.store}
-                    </h3>
-                    <small>{s.mi.toFixed(1)} mi</small>
-                  </div>
-                  <button
-                    aria-label="Favorite"
-                    className={"icon " + (s.favorite ? "on" : "")}
-                    onClick={() =>
-                      save({
-                        favorites: s.favorite
-                          ? d.settings.favorites.filter((x) => x !== s.store)
-                          : [...d.settings.favorites, s.store],
-                      })
-                    }
-                  >
-                    <Star fill={s.favorite ? "currentColor" : "none"} />
-                  </button>
-                </div>
-                <div>
-                  {s.address}
-                  <br />
-                  {s.city}, {s.state} {s.zip}
-                  <small>{s.hours || "Hours unknown"} · Check holidays</small>
-                </div>
-                <div className="fields">
-                  {Object.entries({
-                    "Penny signals": s.flags,
-                    Clearance: s.sales,
-                    "New pairs · 24h": s.discovered || 0,
-                    "Coverage · 24h":
-                      (((s.fresh || 0) / Math.max(1,d.catalog.n)) * 100).toFixed(2) + "%",
-                    "Local prices · 24h": s.prices || 0,
-                    "Positive pickup · 12h": s.stocked || 0,
-                    "Last observation": ago(s.last),
-                    "Last review": ago(
-                      d.jobs.find(
-                        (j) =>
-                          j.state === "complete" &&
-                          JSON.parse(j.scope).includes(s.store),
-                      )?.updated,
-                    ),
-                  }).map(([k, v]) => (
-                    <div key={k}>
-                      <small>{k}</small>
-                      <b>{v}</b>
-                    </div>
-                  ))}
-                </div>
-                <div className="between">
-                  <button className="text" disabled={exporting} onClick={() => exportMissing([s.store])}>SKU list</button>
-                  <button className="text" onClick={() => near(s)}>
-                    Signals
-                  </button>
-                  <button className="text" onClick={() => go(2, "", s.store)}>
-                    Clearance
-                  </button>
-                  <a target="_blank" rel="noreferrer" href={s.link}>
-                    Hours
-                  </a>
-                  <a
-                    href={directions(s)}
-                    aria-label="Directions"
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    <Navigation />
-                  </a>
-                </div>
-              </section>
-            ))}
-          </div>
-          {!storeView.length && <Empty>No stores match.</Empty>}
-        </>
-      );
-      break;
-    case 4:
-      content = (
-        <>
-          <section className="panel">{geo}</section>
-          <p>
-            Drag to pan. Select a pin for store details. Roads and boundaries
-            from the U.S. Census Bureau. ZIP references from Census and{" "}
-            <a
-              href="https://www.geonames.org/"
-              target="_blank"
-              rel="noreferrer"
-            >
-              GeoNames
-            </a>
-            .
-          </p>
-        </>
-      );
-      break;
-    case 5:
-      content = stores.length ? (
-        <Scanner
-          key={initial}
-          stores={stores}
-          initial={initial}
-          open={open}
-          toast={toast}
-          add={(v) => go(6, v)}
-        />
-      ) : (
-        <button className="secondary" onClick={area}>
-          Choose search area
-        </button>
-      );
-      break;
-    case 6:
-      content = (
-        <Bulk
-          preset={preset}
-          reload={() => load()}
-          toast={toast}
-          stores={stores}
-        />
-      );
-      break;
-    case 9:
-      content = (
-        <Trips
-          stores={stores}
-          center={d.center}
-          prices={ranked}
-          watch={watch}
-          cost={d.settings.cost}
-          open={open}
-          check={check}
-          toast={toast}
-        />
-      );
-      break;
-    case 10:
-      content = (
-        <section className="panel pad">
-          <Checks visits={d.visits} open={open} />
-        </section>
-      );
-      break;
-    case 11:
-      content = <Stats d={d} stores={stores} prices={ranked} />;
-      break;
-    case 12:
-      content = (
-        <>
+  else if (view === "trip") content = <Trip {...{ built, stores, watch, open, check, toast }} center={d.center} cost={d.settings.cost} />;
+  else if (view === "more") content = <><section className="panel menu">{EXTRA.map(row)}</section><p className="row"><LockKeyhole size={16} />Private to your account</p></>;
+  else if (view === "update") content = <Update key={nav.text} last={last} preset={nav.text} reload={load} toast={toast} version={version} />;
+  else if (view === "log") content = stores.length ? <section className="panel pad"><Entry data={{ area: { zip: d.settings.zip, radius: d.settings.radius, first: stores[0].store }, places: stores }} chosen={initial} done={async (r) => { toast(usd(r.cents) + " saved for SKU " + r.sku); await load(); open(r.sku, r.store); }} /></section> : <Empty>No stores in this area.</Empty>;
+  else if (view === "barcode") content = stores.length ? <Scanner stores={stores} initial={initial} open={open} toast={toast} add={(v) => go("update", "", "", v)} /> : <Empty>No stores in this area.</Empty>;
+  else if (view === "watch") content = <Watchlist {...{ built, d, stores, open, catalog }} />;
+  else if (view === "checks") content = <><Stats d={d} stores={stores} prices={ranked} /><section className="panel pad"><h2>Every check</h2><Checks visits={d.visits} open={open} /></section></>;
+  else if (view === "history") content = pairs ? <Board keyName={8} {...{ stores, open, toggle, watch }} rows={ranked} initial={f.store} /> : <div className="notice"><LoaderCircle className="spin" />Loading every saved price...</div>;
+  else if (view === "radar") content = d.ownerSources ? <PriceRadar key={d.settings.zip + "/" + d.settings.radius} d={d} open={open} reload={load} upload={() => go("update")} /> : <><Cloud d={d} open={open} reload={load} /><Discovery d={d} open={open} reload={load} toast={toast} /></>;
+  else if (view === "data") content = (
+    <>
+      <section className="panel pad stack"><h2>Review saved records</h2><p>Looks for changes in prices already saved. It does not fetch new prices.</p><div className="row wrap"><button className="primary" disabled={!!working || !stores.length} onClick={() => review()}><RefreshCw />{working ? "Reviewing..." : "Run full review"}</button><button className="secondary" disabled={!!working || !stores.length} onClick={() => review(null, "incremental")}>Recent changes only</button></div></section>
+      {working && <Job j={working} resume={review} />}
+      {d.jobs.filter((j) => j.id !== working?.id).slice(0, 5).map((j) => <Job key={j.id} j={j} resume={review} />)}
           <section className="panel pad stack">
             <h2>Evidence coverage</h2>
             <p>
@@ -1079,7 +416,7 @@ export default function App() {
                     </div>
                     <button
                       className="text"
-                      onClick={() => go(6, "sku," + a.source + "\n," + a.code)}
+                      onClick={() => go("update", "", "", "sku," + a.source + "\n," + a.code)}
                     >
                       Link SKU
                     </button>
@@ -1126,7 +463,7 @@ export default function App() {
                   <button
                     className="grow left"
                     disabled={!w.sku}
-                    onClick={() => open(w.sku, initial)}
+                    onClick={() => open(w.sku)}
                   >
                     {o.name}
                     <small>
@@ -1140,19 +477,7 @@ export default function App() {
               );
             })}
           </section>
-        </>
-      );
-      break;
-    case 13:
-      content = (
-        <>
-          {working && <Job j={working} resume={review} />}{" "}
-          {!d.jobs.length && !working && <Empty>No reviews yet.</Empty>}
-          {d.jobs
-            .filter((j) => j.id !== working?.id)
-            .map((j) => (
-              <Job key={j.id} j={j} resume={review} />
-            ))}
+
           <section className="panel pad">
             <h2>Failures and rejected batches</h2>
             {!d.failures.length ? (
@@ -1165,25 +490,12 @@ export default function App() {
               ))
             )}
           </section>
-        </>
-      );
-      break;
-    case 14:
-      content = (
-        <>
-          <section className="panel pad stack">
-            <h2>Search area</h2>
-            <LocationForm
-              {...{ d, toast, save }}
-              locate={(c, r) => {
-                coords.current = { coords: c, radius: r };
-                select([]);
-                focus("");
-                load(coords.current, false);
-                go(0);
-              }}
-            />
-          </section>
+
+    </>
+  );
+  else content = (
+    <>
+      <section className="panel pad stack"><h2>Search area</h2>{areaForm}</section>
           <form
             className="panel pad stack"
             onSubmit={(e) => {
@@ -1197,7 +509,7 @@ export default function App() {
           >
             <h2>Monitoring & travel</h2>
             <label>
-              Estimated driving cost per mile ($)
+              Driving cost per mile ($)
               <input
                 type="number"
                 step=".01"
@@ -1229,264 +541,45 @@ export default function App() {
             <h2>Private data</h2>
             <p>
               Export all database tables as JSON. Receipt images stay in private
-              object storage and can be downloaded from Verification History.
+              object storage and can be downloaded from Register checks.
             </p>
-            <button className="secondary" disabled={refresh} onClick={backup}>
+            <button className="secondary" disabled={busy} onClick={backup}>
               <Download />
-              {refresh ? "Preparing recovery file…" : "Export recovery file"}
+              {busy ? "Preparing recovery file…" : "Export recovery file"}
             </button>
           </section>
-        </>
-      );
-      break;
-  }
+
+    </>
+  );
   return (
     <>
-      <aside>{menu}</aside>
+      <aside><div className="brand"><Logo /></div><nav>{[...TABS.slice(0, 3), ...EXTRA].map((k) => { const [name, I] = views[k]; return <button key={k} onClick={() => go(k)} aria-current={k === view || (view === "item" && k === "deals") ? "page" : undefined} className={k === view || (view === "item" && k === "deals") ? "chosen" : ""}><I />{name}</button>; })}</nav></aside>
       <main>
         <header>
-          <button
-            className="mobile icon"
-            onClick={() => setModal("Navigation")}
-            aria-label="Menu"
-          >
-            <Menu />
-          </button>
-          <div className="mobile">
-            <Logo />
-          </div>
-          <button
-            className="global"
-            aria-label="Search catalog"
-            onClick={catalog}
-          >
-            <Search />
-            <span>Search products, SKUs, or UPCs</span>
-            <kbd>⌘ K</kbd>
-          </button>
+          <button className="home" aria-label="PennyScope deals" onClick={() => go("deals")}><Logo /></button>
           <div className="spacer" />
-          <button className="area" onClick={area}>
-            <MapPin />
-            <b>{coords.current ? "GPS" : d.center.zip}</b>
-            <span>·</span>
-            {coords.current?.radius || d.settings.radius} mi
-            <ChevronDown />
-          </button>
-          <button
-            className="icon bell"
-            aria-label="Notifications"
-            onClick={() => setModal("Notifications")}
-          >
-            <Bell />
-            {d.notes.some((v) => !v.seen) && <i />}
-          </button>
-          <button
-            aria-label="Settings"
-            className="avatar"
-            onClick={() => go(14)}
-          >
-            CS
-          </button>
+          <button className="area" onClick={area} aria-label="Change area"><MapPin /><b>{coords.current ? "GPS" : d.center.zip}</b><ChevronDown /></button>
+          <button className="icon" aria-label="Search every saved SKU" onClick={() => catalog("")}><Search /></button>
+          <button className="icon bell" aria-label="Alerts" onClick={() => setModal("Alerts")}><Bell />{d.notes.some((v) => !v.seen) && <i />}</button>
         </header>
-        <article className={"page p" + page}>
-          <div className="heading">
-            <div>
-              <h1>{nav[page][0]}</h1>
-              <p>
-                {page === 0 ? (
-                  <>
-                    <MapPin />
-                    {d.center.city || d.center.zip}
-                    {d.center.state ? ", " + d.center.state : ""}
-                    <span className="dot">·</span>
-                    {last
-                      ? "Latest evidence " + ago(last)
-                      : "No recent observations"}
-                  </>
-                ) : (
-                  summary[page]
-                )}
-              </p>
-            </div>
-            <div className="row actions">
-              {[0, 3, 13].includes(page) && !(page===0 && d.ownerSources) && (
-                <>
-                  <button className="secondary import" onClick={() => go(6)}>
-                    <Upload />
-                    Import
-                  </button>
-                  {scanBtn}
-                </>
-              )}
-              {[1, 2, 4, 5, 7, 8, 9].includes(page) && (
-                <button className="secondary" onClick={area}>
-                  <MapPin />
-                  Area
-                </button>
-              )}
-            </div>
-          </div>
-          {issue && (
-            <button className="notice" onClick={() => load()}>
-              {issue} · Retry
-            </button>
-          )}
-          {!loaded && (
-            <div className="notice">
-              <LoaderCircle className="spin" />
-              Loading store observations…
-            </div>
-          )}
-          {working && page !== 13 && (
-            <button className="panel pad stack" onClick={() => go(13)}>
-              <b>
-                Reviewing saved evidence · {working.stores} of {JSON.parse(working.scope).length} stores
-              </b>
-              <progress value={working.stores} max={JSON.parse(working.scope).length || 1} />
-            </button>
-          )}
+        <article className={"page v-" + view}>
+          {view === "deals" ? <h1 className="hide">Deals</h1> : view === "item" ? <button className="text self" onClick={() => (window.history.length > 1 ? window.history.back() : go("deals"))}>Back</button> : <div className="heading">{!TABS.includes(view) && <button className="text" onClick={() => go("more")}>More</button>}<h1>{views[view][0]}</h1></div>}
+          {issue && <button className="notice" onClick={() => load()}>{issue} Tap to retry.</button>}
           {content}
         </article>
       </main>
-      <div className="bottom">
-        {[0, 1, 5, 9, -1].map((v, i) => {
-          let I = nav[v]?.[1] || Menu;
-          return (
-            <button
-              key={v}
-              className={(v === page ? "on " : "") + (v === 5 ? "scan" : "")}
-              onClick={() => (v < 0 ? setModal("Navigation") : go(v))}
-            >
-              <I />
-              {["Home", "Pennies", "Scan", "Trip", "More"][i]}
-            </button>
-          );
-        })}
-      </div>
+      <div className="bottom" role="navigation" aria-label="Main">{TABS.map((k) => { const [name, I] = views[k]; return <button key={k} className={k === tab ? "on" : ""} aria-current={k === tab ? "page" : undefined} onClick={() => go(k)}><I />{name}</button>; })}</div>
       {modal && (
-        <Modal
-          title={modal}
-          close={close}
-          key={modal + (modal === "Product evidence" ? kOf(item.r) : "")}
-          big={modal === "Product evidence"}
-        >
-          {msg && (
-            <p className="notice" role="status">
-              {msg}
-            </p>
-          )}
-          {modal === "Navigation" && menu}
-          {modal === "Search catalog" && (
-            <QuickSearch
-              term={preset}
-              initial={initial}
-              open={open}
-              toast={toast}
-              go={go}
-            />
-          )}
-          {modal === "Search area" && (
-            <LocationForm
-              {...{ d, save, toast }}
-              locate={(c, r) => {
-                coords.current = { coords: c, radius: r };
-                select([]);
-                focus("");
-                close();
-                load(coords.current, false);
-              }}
-            />
-          )}
-          {modal === "Product evidence" && item && (
-            <Detail
-              {...props}
-              {...item}
-              verify={(v) => {
-                setCheck(v);
-                setModal("Record field check");
-              }}
-            />
-          )}
-          {modal === "Record field check" && (
-            <Verify item={checking} save={check} toast={toast} />
-          )}
-          {modal === "Review data" && (
-            <div className="stack">
-              <h3>
-                {num(selection.length || stores.length)} stores ·{" "}
-                {num(d.catalog.n)} SKUs
-              </h3>
-              <p>
-                Review existing observations, detect changes and show missing
-                coverage. {d.feedConfigured ? "A feed is configured and may add records." : "Import a new scan or log a price to add evidence."}
-              </p>
-              <button className="primary" onClick={() => review()}>
-                <ScanLine />
-                Run full review
-              </button>
-              <button
-                className="secondary"
-                onClick={() => review(null, "incremental")}
-              >
-                Review recent changes & watchlist
-              </button>
-              <button className="text" onClick={() => go(3)}>
-                Choose stores
-              </button>
-            </div>
-          )}
-          {modal === "Notifications" && (
-            <div className="stack">
-              {d.notes.length ? (
-                <>
-                  <button
-                    className="text"
-                    onClick={async () => {
-                      await post("read");
-                      data((a) => ({
-                        ...a,
-                        notes: a.notes.map((n) => ({ ...n, seen: 1 })),
-                      }));
-                    }}
-                  >
-                    Mark all read
-                  </button>
-                  {d.notes
-                    .slice()
-                    .sort((a, b) => +watch.has(kOf(b)) - +watch.has(kOf(a)))
-                    .map((n) => (
-                      <button
-                        key={n.id}
-                        className="line left"
-                        onClick={() => open(n.sku, n.store)}
-                      >
-                        <div>
-                          <strong>
-                            {watch.has(kOf(n)) ? "Watchlist · " : ""}
-                            {n.message}
-                          </strong>
-                          <small>
-                            #{n.store} · SKU {n.sku} · {ago(n.at)}
-                          </small>
-                        </div>
-                      </button>
-                    ))}
-                </>
-              ) : (
-                <Empty>No price changes recorded since setup.</Empty>
-              )}
-            </div>
-          )}
+        <Modal title={modal} close={close} key={modal}>
+          {modal === "Filter" && <FilterSheet built={built} f={f} set={setF} close={close} />}
+          {modal === "Search every saved SKU" && <QuickSearch term={find} initial={initial} open={open} toast={toast} go={go} />}
+          {modal === "Search area" && areaForm}
+          {modal === "Record result" && checking && <Verify item={checking} save={check} toast={toast} />}
+          {modal === "Alerts" && <div className="stack">{d.notes.length ? <><button className="secondary self" onClick={async () => { await post("read"); data((a) => ({ ...a, notes: a.notes.map((n) => ({ ...n, seen: 1 })) })); }}>Mark all read</button>{[...d.notes].sort((a, b) => +watch.has(kOf(b)) - +watch.has(kOf(a))).map((n) => <button key={n.id} className="line left" onClick={() => open(n.sku, n.store)}><span><b>{watch.has(kOf(n)) ? "Saved item: " : ""}{n.message}</b><small>{stores.find((s) => s.store === n.store)?.name ?? "#" + n.store} · SKU {n.sku} · {ago(n.at)}</small></span></button>)}</> : <Empty>No price changes yet.</Empty>}</div>}
+          {msg && <p className="notice" role="status">{msg}</p>}
         </Modal>
       )}
-      {msg && (
-        <div role="status" className="toast">
-          {msg}
-        </div>
-      )}
+      {msg && !modal && <div role="status" className="toast">{msg}</div>}
     </>
   );
-}
-function InfoIcon() {
-  return <FileSearch size={18} />;
 }

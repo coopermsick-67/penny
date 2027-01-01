@@ -1,6 +1,6 @@
 // Price evidence and leads have separate queries. The ranking never writes prices.
 import { q, put, config, locate, recentPrices, notEmpty } from "./store.mjs";
-import { DAY, H } from "../lib/engine.mjs";
+import { DAY, H, clean } from "../lib/engine.mjs";
 
 const windowDays = 7;
 const scopeSql = `WITH area AS (
@@ -24,13 +24,13 @@ checks AS (
       AND h.at BETWEEN b.t-30*86400000 AND a.at-1 AND h.local=a.previous
       AND h.trust IN ('local','scanner','import') AND h.base>h.local
     ) AS removed,
-    a.local>1 AND a.local*4<=a.base AS deep
+    a.local>1 AND a.local*4<=a.base AS deep, a.local>1 AND a.local*2<=a.base AS half
   FROM store_products a JOIN area USING(store) CROSS JOIN bounds b
   LEFT JOIN checks c ON c.sku=a.sku AND c.store=a.store AND c.rn=1
   WHERE a.at BETWEEN b.oldest AND b.t AND a.issue IS NULL
     AND coalesce(a.status,'') NOT IN ('REVIEW','AISLEBAY','INACTIVE','DELETED','RECALLED','BLOCKED','DISCONTINUED')
     AND (a.local IS NULL OR a.local>1)
-    AND (a.flag=1 OR (a.status='CLEARANCE' AND a.local IS NULL) OR (a.local>1 AND a.local*4<=a.base))
+    AND (a.flag=1 OR (a.status='CLEARANCE' AND a.local IS NULL) OR (a.local>1 AND a.local*2<=a.base))
     AND NOT EXISTS (SELECT 1 FROM verifications v WHERE v.sku=a.sku AND v.store=a.store
       AND v.at BETWEEN a.at AND b.t AND v.outcome IN ('cent','bought','other','wrong'))
     AND NOT EXISTS (SELECT 1 FROM verifications v WHERE v.sku=a.sku AND v.store=a.store
@@ -38,7 +38,7 @@ checks AS (
       AND NOT EXISTS (SELECT 1 FROM verifications f WHERE f.sku=v.sku AND f.store=v.store
         AND f.at>v.at AND f.at<=b.t AND f.outcome='found'))
 ), evidence AS (
-  SELECT *, CASE WHEN removed THEN 'removed' WHEN deep THEN 'deep'
+  SELECT *, CASE WHEN removed THEN 'removed' WHEN deep THEN 'deep' WHEN half THEN 'sale'
     WHEN flag=1 AND local IS NULL THEN 'flag' END kind
   FROM base
 ), peers AS (
@@ -49,13 +49,13 @@ checks AS (
   FROM json_each(?) GROUP BY sku
 ), ranked AS (
   SELECT e.*, coalesce(c.n,0) nearbyCents, c.sample,
-    coalesce(p.n,0)-(e.kind!='deep') AS peers,
-    coalesce(p.recent,0)-(e.kind!='deep' AND e.fresh) AS freshPeers,
+    coalesce(p.n,0)-(e.kind NOT IN ('deep','sale')) AS peers,
+    coalesce(p.recent,0)-(e.kind NOT IN ('deep','sale') AND e.fresh) AS freshPeers,
     CASE WHEN e.kind='removed' THEN 5 WHEN e.kind='flag' THEN 3 ELSE 1 END
     + CASE WHEN c.n>0 THEN 5 ELSE 0 END
     + CASE WHEN e.aisle IS NOT NULL AND e.bay IS NOT NULL THEN 3 ELSE 0 END
     + CASE WHEN e.qty>0 THEN 4 WHEN e.qty=0 THEN -5 ELSE 0 END
-    + min(2,e.drops) + min(2,coalesce(p.recent,0)-(e.kind!='deep' AND e.fresh))
+    + min(2,e.drops) + min(2,coalesce(p.recent,0)-(e.kind NOT IN ('deep','sale') AND e.fresh))
     + CASE WHEN e.kind='deep' AND 10*e.local<=e.base THEN 2 ELSE 0 END AS priority
   FROM evidence e LEFT JOIN peers p USING(sku) LEFT JOIN cents c USING(sku)
   WHERE e.kind IS NOT NULL AND (e.kind!='flag' OR c.n>0 OR e.qty>0 OR (e.aisle IS NOT NULL AND e.bay IS NOT NULL)
@@ -63,18 +63,22 @@ checks AS (
 )`;
 
 const sorts = " ORDER BY fresh DESC, priority DESC, at DESC, store, sku";
+const orders = { priority: sorts, recent: " ORDER BY at DESC, store, sku",
+  discount: " ORDER BY CASE WHEN local>0 AND base>local THEN 1.0*local/base ELSE 2 END, at DESC, store, sku",
+  price: " ORDER BY local IS NULL, local, at DESC, store, sku" };
 const filters = {
   focus:"kind='removed' OR nearbyCents>0 OR (fresh AND (qty>0 OR (freshPeers>0 AND aisle IS NOT NULL AND bay IS NOT NULL)))",
   all:"1", fresh:"fresh=1", history:"fresh=0", removed:"kind='removed'",
   nearby:"nearbyCents>0 OR peers>0", mapped:"aisle IS NOT NULL AND bay IS NOT NULL",
-  deep:"kind='deep'", flag:"kind='flag'"
+  deep:"deep=1", half:"half=1", flag:"kind='flag'"
 };
 function options(stores,args) {
-  const kind=args.filter??"focus", store=args.store??"", offset=args.offset??0;
+  const kind=args.filter??"focus", store=args.store??"", offset=args.offset??0, sort=args.sort??"priority", term=clean(args.term,90);
+  notEmpty(Object.hasOwn(orders,sort)&&typeof sort==="string","Unknown sort order");
   notEmpty(Object.hasOwn(filters,kind)&&typeof kind==="string","Unknown lead filter");
   notEmpty(store===""||stores.some(s=>s.store===store),"Store outside the saved area");
   notEmpty(Number.isSafeInteger(offset)&&offset>=0&&offset<10000000,"Invalid page");
-  return {kind,store,offset};
+  return {kind,store,offset,sort,term};
 }
 
 // SQL performs the store comparison BEFORE the display filter. No network calls.
@@ -83,16 +87,17 @@ export async function radar(db,args={},review=false) {
   const {stores}=await locate(db,prefs.zip,prefs.radius);
   const area={zip:prefs.zip,radius:prefs.radius,count:stores.length,first:stores[0]?.store};
   if(args.zip!=null)notEmpty(args.zip===area.zip && args.radius===area.radius,"Search area changed. Refresh the page.");
-  const {kind,store,offset}=options(stores,args);
+  const {kind,store,offset,sort,term}=options(stores,args);
   const ids=stores.map(s=>s.store), prices=await recentPrices(db,ids,now);
   const exact=prices.filter(r=>r.cents===1).sort((a,b)=>b.observed-a.observed);
   const scope=JSON.stringify(ids), params=[scope,now,now-DAY,now-windowDays*DAY,now-12*H,
     JSON.stringify(exact.map(({sku,store})=>({sku,store})))];
   const limit=6;
-  const sql=scopeSql+` SELECT r.*,p.name,p.internet FROM ranked r JOIN products p USING(sku)
-    WHERE (${filters[kind]}) AND (?='' OR store=?)`+sorts+" LIMIT ? OFFSET ?";
+  const sql=scopeSql+` SELECT r.*,p.name,p.internet,p.image FROM ranked r JOIN products p USING(sku)
+    WHERE (${filters[kind]}) AND (?='' OR store=?)
+    AND (?='' OR instr(lower(coalesce(p.name,'')||' '||r.sku||' '||coalesce(p.model,'')||' '||coalesce(p.internet,'')||' '||coalesce(p.upc,'')),lower(?))>0)`+orders[sort]+" LIMIT ? OFFSET ?";
   const queries=[
-    q(db,sql,...params,store,store,limit+1,offset),
+    q(db,sql,...params,store,store,term,term,limit+1,offset),
     q(db,scopeSql+` SELECT store,count(*) n,sum(fresh) fresh,sum(kind='removed') removed,
       sum(kind='deep') deep,sum(peers>0 OR nearbyCents>0) nearby FROM ranked GROUP BY store`,...params),
     q(db,`SELECT store,count(*) n,max(at) latest FROM store_products
@@ -137,5 +142,5 @@ export async function radar(db,args={},review=false) {
   return {mode:"owner",now,area,latest,coverage,places,totals,newItems,
     previousAttempt:blocked?.zip===area.zip && blocked.radius===area.radius?
       {at:blocked.at,issues:blocked.issues||[],checked:blocked.checked}:null,
-    page:{store,filter:kind,offset,next:rows.length>limit?offset+limit:null,rows:rows.slice(0,limit)}};
+    page:{store,filter:kind,sort,term,offset,next:rows.length>limit?offset+limit:null,rows:rows.slice(0,limit)}};
 }

@@ -1,13 +1,13 @@
 "use client";
 import React, {useEffect,useRef,useState} from "react";
-import {ClipboardPlus,RefreshCw,ChevronRight,Download,MapPin} from "lucide-react";
+import {RefreshCw,ChevronRight,Download,MapPin} from "lucide-react";
 import {labelDraft} from "../lib/label.mjs";
-import {post,ago,num,usd,date,download,place,script} from "./common";
+import {post,ago,num,usd,date,download,place,script,Photo} from "./common";
 
 const kinds = {focus:"Priority rechecks",removed:"Price disappeared",fresh:"Observed in 24 hours",
-  nearby:"Signals in multiple stores",deep:"75%+ markdown",flag:"Scanner flags",mapped:"Aisle and bay",
+  nearby:"Signals in multiple stores",half:"50%+ off",deep:"75%+ off",flag:"Scanner flags",mapped:"Aisle and bay",
   history:"Older than 24 hours",all:"All leads"};
-const names={flag:"Flag only",deep:"Deep markdown",removed:"Price disappeared"};
+const names={sale:"Clearance",flag:"Flag only",deep:"Deep markdown",removed:"Price disappeared"};
 const stock=x=>x.qty==null?"Stock unknown":x.qty===0?"No pickup stock":x.qty+" for pickup";
 function savePage(page) {
   const rows=[["Store","Store SKU","Name","Reason","Observed UTC","Previous USD","Observed USD","Aisle","Bay","Other signals","Other penny prices","Pickup"],
@@ -17,7 +17,7 @@ function savePage(page) {
   download("PennyScope-rechecks.csv","\ufeff"+rows.map(r=>r.map(quote).join(",")).join("\r\n"),"text/csv;charset=utf-8");
 }
 
-function Entry({data,chosen,done}){
+export function Entry({data,chosen,done}){
   const [method,select]=useState("shelf"),[busy,lock]=useState(false),[error,fail]=useState("");
   const formRef=useRef(null),[draft,setDraft]=useState("");
   async function readLabel(file){
@@ -91,11 +91,12 @@ export function Panel({data,open,change,busy}){
   const byId=new Map(places.map(s=>[s.store,s]));
   const address=x=>byId.get(x.store)?.name+" #"+x.store;
   const archived=data.previousAttempt;
+  const [term,type]=useState(page.term||"");
   const registered=coverage.exact.filter(x=>x.verified).length;
   const newest=places.reduce((a,b)=>Math.max(a,b.latest||0),0);
   return <>
     <div className="fields ps-metrics">
-      <div><small>One-cent prices · 24h</small><strong className={coverage.exact.length?"green":""}>{coverage.priced?num(coverage.exact.length):"—"}</strong></div>
+      <div><small>One-cent prices · 24h</small><strong className={coverage.exact.length?"green":""}>{coverage.priced?num(coverage.exact.length):"None"}</strong></div>
       <div><small>Register checks at 1¢ · 24h</small><strong>{num(registered)}</strong></div>
       <div><small>Stores priced · 24h</small><strong>{coverage.stores} / {area.count}</strong></div>
       <div><small>Prices removed · 7d</small><strong>{num(totals.removed)}</strong></div>
@@ -115,19 +116,25 @@ export function Panel({data,open,change,busy}){
         <button className="text" disabled={busy||!page.rows.length} onClick={()=>savePage(page)}><Download/> Save page</button>
       </div>
       <p>Ranked by price changes, nearby evidence and shelf location. Every lead needs a local check.</p>
+      <form className="ps-search" onSubmit={e=>{e.preventDefault();change({term:term.trim(),offset:0})}}>
+        <input type="search" aria-label="Search rechecks" placeholder="Product, SKU or model" maxLength={90} value={term} onChange={e=>{type(e.target.value);if(!e.target.value&&page.term)change({term:"",offset:0})}}/>
+        <button className="secondary" disabled={busy}>Search</button>
+      </form>
       <div className="ps-filters">
         <select value={page.store} disabled={busy} aria-label="Filter rechecks by store" onChange={e=>change({store:e.target.value,offset:0})}>
           <option value="">All {area.count} stores</option>
           {places.map(s=><option value={s.store} key={s.store}>{place(s)} · {s.mi.toFixed(1)} mi</option>)}</select>
         <select value={page.filter} disabled={busy} aria-label="Filter by evidence" onChange={e=>change({filter:e.target.value,offset:0})}>
           {Object.entries(kinds).map(([key,name])=><option key={key} value={key}>{name}</option>)}</select>
+        <select value={page.sort} disabled={busy} aria-label="Sort rechecks" onChange={e=>change({sort:e.target.value,offset:0})}>
+          <option value="priority">Priority</option><option value="discount">Biggest discount</option><option value="price">Lowest price</option><option value="recent">Newest</option></select>
       </div>
     </div>
-    {!page.rows.length&&<p role="status">No matches in this view. {totals.n?<button className="text" onClick={()=>change({filter:"all",store:"",offset:0})}>Browse all {num(totals.n)} leads</button>:"Add an export or a new store price to get started."}</p>}
+    {!page.rows.length&&<p role="status">No matches in this view. {totals.n?<button className="text" onClick={()=>{type("");change({filter:"all",term:"",store:"",offset:0})}}>Browse all {num(totals.n)} leads</button>:"Add an export or a new store price to get started."}</p>}
     <div className="ps-list">
       {page.rows.map(x=><button key={x.store+x.sku} className="ps-lead left" onClick={()=>open(x.sku,x.store)}>
-        <span className="ps-product">
-          <small className="ps-type">{names[x.kind]}{x.kind==="removed"?" · was "+usd(x.previous):x.kind==="deep"?" · "+usd(x.local)+" observed":""}
+        <Photo r={x}/><span className="ps-product">
+          <small className="ps-type">{names[x.kind]}{x.kind==="removed"?" · was "+usd(x.previous):x.half?" · "+usd(x.local)+" · "+Math.floor(100*(x.base-x.local)/x.base)+"% off":""}
             <span className={x.fresh?"":"muted"}>{x.fresh?"Recent":"Historical"} · {ago(x.at)}</span></small>
           <b>{x.name||"SKU "+x.sku}</b>
           <small>{address(x)} · SKU {x.sku} · {stock(x)}</small>
@@ -165,9 +172,8 @@ export function Panel({data,open,change,busy}){
 }
 
 export default function Radar({d,open,reload,upload}){
-  const [data,set]=useState(null), [busy,lock]=useState(false), [error,fail]=useState(""),
-    [entry,show]=useState(false), [notice,tell]=useState("");
-  const controls=useRef({filter:"focus",store:"",offset:0}),request=useRef(0),pending=useRef(false);
+  const [data,set]=useState(null), [busy,lock]=useState(false), [error,fail]=useState("");
+  const controls=useRef({filter:"all",store:"",term:"",sort:"priority",offset:0}),request=useRef(0),pending=useRef(false);
   const zip=d.settings.zip, radius=d.settings.radius, snapshot=d.settings.radarReview?.at;
   async function read(patch={},scan=false,background=false){
     if(background && pending.current)return;
@@ -195,14 +201,9 @@ export default function Radar({d,open,reload,upload}){
       <small>Saved ZIP {zip} · {radius} mi{data?" · "+data.area.count+" stores":""}</small></div>
       <div className="row wrap">
         <button className="secondary" onClick={upload}>Import scans</button>
-        <button className="secondary" disabled={!data?.places.length} aria-expanded={entry} onClick={()=>show(!entry)}><ClipboardPlus/>{entry?"Close form":"Log price"}</button>
-        <button className="primary" disabled={busy} onClick={()=>read({offset:0},true)}><RefreshCw/>{busy?"Reviewing…":"Review now"}</button>
+        <button className="primary" disabled={busy} onClick={()=>read({offset:0},true)}><RefreshCw/>{busy?"Reviewing…":"Review saved prices"}</button>
       </div>
     </div>
-    {entry&&data&&<Entry data={data} chosen={data.page.store} done={r=>{
-      show(false);tell(usd(r.cents)+" saved for SKU "+r.sku+" at #"+r.store+(r.added?" · New SKU":""));read({offset:0},true);
-    }}/>}
-    {notice&&<p role="status" className="green">{notice}</p>}
     {error&&<p role="alert" className="warn">{error}</p>}
     {data?<Panel data={data} open={open} change={p=>read(p)} busy={busy}/>:!error&&<p>Checking saved observations…</p>}
   </section>;
