@@ -31,7 +31,7 @@ function Resale({ row, sales, setSales, toast }) {
         <div className="ps-form">
           {[["buy", "You pay ($)"], ["sale", "Sells for ($)"], ["rate", "Selling fee (%)"], ["ship", "Shipping ($)"]].map(([k, t]) => <label key={k}>{t}<input inputMode="decimal" maxLength={9} value={v[k]} onChange={(e) => set({ ...v, [k]: e.target.value })} /></label>)}
         </div>
-        <p aria-live="polite">{net == null ? "Enter what you pay and what it sells for." : <b className={net > 0 ? "green" : "warn"}>{usd(net).replace("$-", "-$")} left before tax and travel</b>}</p>
+        <p aria-live="polite">{net == null ? "Enter what you pay and what it sells for." : <b className={net > 0 ? "green" : "warn"}>{usd(net)} left before tax and travel</b>}</p>
         <button className="secondary" disabled={busy || !(sold > 0)} onClick={() => send({ sales: [{ sku: row.sku, sold, retail: row.was }] }, "Sale saved to your account")}>I sold one for {sold > 0 ? usd(sold) : "..."}</button>
         {own.map((s) => <div className="between" key={s.id}><small>{new Date(s.at).toLocaleDateString()} · {usd(s.sold)}</small><button className="text" disabled={busy} onClick={() => send({ remove: s.id }, "Sale removed")}>Remove</button></div>)}
       </details>
@@ -40,14 +40,19 @@ function Resale({ row, sales, setSales, toast }) {
   );
 }
 
-export function Item({ sku, store, stores, sales, setSales, version, watch, toggle, verify, open, toast, onPhoto }) {
+export function Item({ raw, record, sku, store, stores, sales, setSales, version, watch, toggle, verify, open, toast, onPhoto }) {
   const [data, set] = useState(null), [error, fail] = useState(""), [busy, lock] = useState(false), ask = useRef(0);
   useEffect(() => {
     const id = ++ask.current;
     fail("");
-    post("product", { sku, store: store || stores[0]?.store || "" }).then((r) => { if (id === ask.current) r.product ? set(r) : fail("This SKU is not saved yet."); }).catch((e) => id === ask.current && fail(e.message));
+    post("product", { sku, store: store || stores[0]?.store || "" }).then((r) => { if (id === ask.current) r.product ? set(r) : fail("This SKU is not saved yet."); }).catch((e) => {
+      if (id !== ask.current) return;
+      // With no signal, show what the deals list already holds for this item.
+      const product = e.offline && raw.products.find((p) => p.sku === sku), mine = (x) => x.sku === sku;
+      product ? set({ product, others: raw.pairs.filter(mine), visits: raw.checks.filter(mine), history: [] }) : fail(e.message);
+    });
   }, [sku, store, version]);
-  const item = useMemo(() => data?.product.sku === sku ? buildDeals({ stores, pairs: data.others, products: [data.product], checks: data.visits, sales }).items[0] ?? { ...data.product, rows: [] } : null, [data, sku, stores, sales]);
+  const item = useMemo(() => data?.product.sku === sku ? buildDeals({ stores, pairs: data.others, products: [data.product], checks: data.visits, sales, record }).items[0] ?? { ...data.product, rows: [] } : null, [data, sku, stores, sales, record]);
   if (error) return <Empty>{error}</Empty>;
   if (!item) return <div className="notice">Loading item...</div>;
   const chain = stores.filter((s) => isLowes(s.store) === isLowes(sku)), at = chain.find((s) => s.store === store) ?? chain[0];
@@ -68,7 +73,7 @@ export function Item({ sku, store, stores, sales, setSales, version, watch, togg
     <>
       <section className="panel pad stack item-top">
         <div className="row top">
-          <Photo r={item} />
+          <Photo big r={item} />
           <div className="grow">
             <h1>{item.name || skuText(sku)}</h1>
             <span className="dc-badges">{badges(row).map(([t, c]) => <i key={t} className={"tag " + c}>{t}</i>)}</span>

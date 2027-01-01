@@ -1,19 +1,20 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Bell, Bookmark, ChevronDown, ChevronRight, ClipboardCheck, ClipboardPlus, Database, Download, ExternalLink, FileSearch, History, LoaderCircle, LocateFixed, LockKeyhole, Map as MapIcon, MapPin, Menu, Navigation, Radar, RefreshCw, Route, ScanBarcode, Search, Settings2, Star, Store, Tags } from "lucide-react";
+import { Bell, Bookmark, ChevronDown, ChevronRight, ClipboardCheck, ClipboardPlus, Database, Download, ExternalLink, History, LoaderCircle, LocateFixed, LockKeyhole, Map as MapIcon, MapPin, Menu, Navigation, Radar, RefreshCw, Route, ScanBarcode, Search, Settings2, Star, Store, Tags } from "lucide-react";
 import Cloud from "./cloud";
 import Discovery from "./discovery";
 import Geo, { directions } from "./geo";
 import PriceRadar, { Entry } from "./radar";
-import { Scanner, Verify, Modal, post, Photo, Empty, date, num, usd, ago, place, download } from "./common";
-import { Stats, Activity as Job } from "./tools";
-import { Board, Checks } from "./deals";
+import { Scanner, Verify, Modal, post, Photo, Empty, date, num, usd, ago, download } from "./common";
+import { Activity as Job } from "./tools";
+import { Board, Checks, Record } from "./deals";
 import { Browse, FilterSheet, Watchlist, startFilters } from "./browse";
 import { Item } from "./item";
 import { Trip } from "./trip";
+import { keep, kept, forget, hold, sendHeld, waiting, worker } from "./offline";
 import { Update } from "./update";
 import { buildDeals, isPenny } from "../lib/deals.mjs";
-import { summarize, kOf, DAY, radii, idOK, isLowes, plainId } from "../lib/engine.mjs";
+import { summarize, kOf, radii, idOK, isLowes, plainId } from "../lib/engine.mjs";
 
 const views = {
   deals: ["Deals", Tags], stores: ["Stores", Store], trip: ["Trip", Route], more: ["More", Menu],
@@ -170,7 +171,7 @@ export default function App() {
   const [d, data] = useState(null), [raw, setRaw] = useState(null), [sales, setSales] = useState([]), [pairs, setPairs] = useState(null);
   const [nav, setNav] = useState({ view: "deals", sku: "", store: "", text: "" }), [f, setF] = useState(startFilters);
   const [modal, setModal] = useState(""), [msg, notify] = useState(""), [issue, error] = useState(""), [init, status] = useState("Opening PennyScope...");
-  const [find, setFind] = useState(""), [checking, setCheck] = useState(null), [working, run] = useState(null), [busy, setBusy] = useState(false), [clock, tick] = useState(0), [map, showMap] = useState(false), [version, bump] = useState(0);
+  const [find, setFind] = useState(""), [checking, setCheck] = useState(null), [working, run] = useState(null), [busy, setBusy] = useState(false), [clock, tick] = useState(0), [map, showMap] = useState(false), [version, bump] = useState(0), [saved, setSaved] = useState(0), [held, setHeld] = useState(0);
   const coords = useRef(null), active = useRef(false), token = useRef(0), timer = useRef(), scroll = useRef({}), here = useRef("");
   const close = () => setModal("");
   function toast(m) { notify(m); clearTimeout(timer.current); timer.current = setTimeout(() => notify(""), 4500); }
@@ -182,14 +183,17 @@ export default function App() {
   }
   const catalog = (text = "") => { setFind(text); setModal("Search every saved SKU"); };
 
-  async function load(area = coords.current) {
+  const load = (area) => fetchAll(area).catch(() => {});
+  async function fetchAll(area = coords.current) {
     const n = ++token.current;
     try {
       const [snap, deals] = await Promise.all([post("snapshot", area || {}), post("deals", area || {})]);
       if (n !== token.current) return;
-      data(snap); setRaw(deals); setSales(deals.sales); setPairs(null); error(""); bump((v) => v + 1); tick(Date.now());
-    } catch (e) { if (n === token.current) error(e.message); }
+      data(snap); setRaw(deals); setSales(deals.sales); setPairs(null); error(""); setSaved(0); bump((v) => v + 1); tick(Date.now());
+    } catch (e) { if (n === token.current) error(e.message); throw e; }
   }
+  // The copy for stores with no signal follows every change made here.
+  useEffect(() => { if (d && raw && !saved && !coords.current) keep("last", { snap: d, deals: { ...raw, sales }, at: raw.now }); }, [d, raw, sales, saved]);
   // Sales used to live in one browser. Move them to the account once, then clear them here.
   async function moveSales() {
     try {
@@ -204,14 +208,22 @@ export default function App() {
   async function boot() {
     try {
       error("");
-      let a = await post("bootstrap");
+      const old = d ? null : await kept("last");
+      if (old?.snap && old?.deals) { data(old.snap); setRaw(old.deals); setSales(old.deals.sales); tick(Date.now()); setSaved(old.at); }
+      setHeld((await waiting()).length);
+      // Almost always nothing is new on the server, so the prices load at the same time.
+      const first = fetchAll().then(() => null, (e) => e);
+      let a = await post("bootstrap"), again = !a.ready || a.changed;
       while (!a.ready) { status("Loading saved prices, " + a.page + " of " + a.pages); a = await post("bootstrap"); }
-      await load();
+      const r = await sendHeld(post); setHeld((await waiting()).length);
+      if (r.sent) toast(num(r.sent) + (r.sent === 1 ? " saved result" : " saved results") + " sent"); if (r.refused) toast(num(r.refused) + (r.refused === 1 ? " saved result was refused" : " saved results were refused"));
+      const failed = await first;
+      if (again || r.sent) await fetchAll(); else if (failed) throw failed;
       await moveSales();
     } catch (e) { error(e.message); }
   }
   useEffect(() => {
-    boot();
+    boot(); worker();
     window.history.scrollRestoration = "manual";
     const move = () => { close(); setNav(readHash()); };
     const keep = () => { scroll.current[here.current] = window.scrollY; };
@@ -264,10 +276,14 @@ export default function App() {
     } catch (e) { toast(e.message); }
   }
   async function check(v) {
+    const x = { id: crypto.randomUUID(), at: Date.now(), store: v.store, sku: v.sku, outcome: v.outcome, note: v.note, file: v.file, price: v.price, mi: v.mi };
     try {
-      await post("verify", { store: v.store, sku: v.sku, outcome: v.outcome, note: v.note, file: v.file, price: v.price, mi: v.mi });
+      await post("verify", x);
       close(); toast("Result saved"); await load();
-    } catch (e) { toast(e.message); }
+    } catch (e) {
+      if (!e.offline || !(await hold(x))) return toast(e.message);
+      setHeld((await waiting()).length); close(); toast("No connection. Kept on this device and sent when you are back online.");
+    }
   }
   async function exportMissing(ids) {
     setBusy(true);
@@ -333,7 +349,7 @@ export default function App() {
         files[t] = a;
       }
       download(
-        "PennyScope-V8-recovery.json",
+        "PennyScope-recovery-" + new Date().toISOString().slice(0, 10) + ".json",
         JSON.stringify(files),
         "application/json",
       );
@@ -343,6 +359,26 @@ export default function App() {
       setBusy(false);
     }
   }
+
+  // Adds back rows that are missing. It never replaces or deletes what is here.
+  async function restore(file) {
+    if (!file) return;
+    setBusy(true);
+    try {
+      let files; try { files = JSON.parse(await file.text()); } catch { throw Error("This is not a PennyScope recovery file."); }
+      const { tables } = await (await fetch("/api/export")).json(), names = tables.filter((t) => Array.isArray(files?.[t]) && files[t].length);
+      if (!names.includes("products")) throw Error("This is not a PennyScope recovery file.");
+      let added = 0;
+      for (const t of names) for (let i = 0; i < files[t].length; i += 200) {
+        toast("Restoring " + t.replaceAll("_", " ") + ", " + num(i) + " of " + num(files[t].length));
+        added += (await post("restore", { table: t, rows: files[t].slice(i, i + 200) })).added;
+      }
+      await load(); toast(added ? num(added) + (added === 1 ? " missing record restored" : " missing records restored") : "Nothing was missing");
+    } catch (e) { toast(e.message); } finally { setBusy(false); }
+  }
+
+  const bootNow = useRef(); bootNow.current = boot;
+  useEffect(() => { const back = () => bootNow.current(); window.addEventListener("online", back); return () => window.removeEventListener("online", back); }, []);
 
   useEffect(() => {
     if (!d?.settings?.increment) return;
@@ -365,7 +401,7 @@ export default function App() {
   const areaForm = <LocationForm d={d} save={save} toast={toast} locate={locateMe} />;
   let content;
   if (view === "deals") content = <Browse built={built} stores={stores} f={f} set={setF} open={open} held={raw.held} catalog={catalog} go={(v) => (v === "filter" ? setModal("Filter") : go(v))} />;
-  else if (view === "item") content = <Item key={nav.sku} sku={nav.sku} store={nav.store} version={version} {...{ stores, sales, setSales, watch, toggle, open, toast }} verify={(v) => { setCheck(v); setModal("Record result"); }} onPhoto={(sku, image) => setRaw((r) => ({ ...r, products: r.products.map((p) => (p.sku === sku ? { ...p, image } : p)) }))} />;
+  else if (view === "item") content = <Item raw={raw} record={built.record} key={nav.sku} sku={nav.sku} store={nav.store} version={version} {...{ stores, sales, setSales, watch, toggle, open, toast }} verify={(v) => { setCheck(v); setModal("Record result"); }} onPhoto={(sku, image) => setRaw((r) => ({ ...r, products: r.products.map((p) => (p.sku === sku ? { ...p, image } : p)) }))} />;
   else if (view === "stores") content = (
     <>
       <div className="row wrap"><button className="secondary" onClick={area}><MapPin />{d.center.zip || "My location"}, {coords.current?.radius || d.settings.radius} mi</button><button className="secondary" aria-expanded={map} onClick={() => showMap(!map)}><MapIcon />{map ? "Hide map" : "Map"}</button></div>
@@ -391,8 +427,8 @@ export default function App() {
   else if (view === "log") content = stores.length ? <section className="panel pad"><Entry data={{ area: { zip: d.settings.zip, radius: d.settings.radius, first: stores[0].store }, places: stores }} chosen={initial} done={async (r) => { toast(usd(r.cents) + " saved for " + plainId(r.sku)); await load(); open(r.sku, r.store); }} /></section> : <Empty>No stores in this area.</Empty>;
   else if (view === "barcode") content = stores.length ? <Scanner stores={stores} initial={initial} open={open} toast={toast} add={(v) => go("update", "", "", v)} /> : <Empty>No stores in this area.</Empty>;
   else if (view === "watch") content = <Watchlist {...{ built, d, stores, open, catalog }} />;
-  else if (view === "checks") content = <><Stats d={d} stores={stores} prices={ranked} /><section className="panel pad"><h2>Every check</h2><Checks visits={d.visits} open={open} /></section></>;
-  else if (view === "history") content = pairs ? <Board keyName={8} {...{ stores, open, toggle, watch }} rows={ranked} initial={/\d/.test(f.store) ? f.store : ""} /> : <div className="notice"><LoaderCircle className="spin" />Loading every saved price...</div>;
+  else if (view === "checks") content = <><Record visits={d.visits} record={built.record} stores={stores} /><section className="panel pad"><h2>Every check</h2><Checks visits={d.visits} stores={stores} open={open} /></section></>;
+  else if (view === "history") content = pairs ? <Board {...{ stores, open, toggle, watch }} rows={ranked} initial={/\d/.test(f.store) ? f.store : ""} /> : <div className="notice"><LoaderCircle className="spin" />Loading every saved price...</div>;
   else if (view === "radar") content = d.ownerSources ? <PriceRadar key={d.settings.zip + "/" + d.settings.radius} d={d} open={open} reload={load} upload={() => go("update")} /> : <><Cloud d={d} open={open} reload={load} /><Discovery d={d} open={open} reload={load} toast={toast} /></>;
   else if (view === "data") content = (
     <>
@@ -507,7 +543,7 @@ export default function App() {
               });
             }}
           >
-            <h2>Monitoring & travel</h2>
+            <h2>Driving and reviews</h2>
             <label>
               Driving cost per mile ($)
               <input
@@ -532,23 +568,20 @@ export default function App() {
             </label>
             <p>
               The private hosted task reviews saved records each morning at 7 AM Eastern. Standalone installs need their own schedule.
-              Optional intervals run while this tab is visible and check for
-              missed intervals on return. A review cannot access registers.
+              Extra reviews run only while this page is open. A review looks at saved prices. It does not get new ones.
             </p>
             <button className="primary">Save settings</button>
           </form>
           <section className="panel pad stack">
-            <h2>Private data</h2>
-            <p>
-              Export all database tables as JSON. Receipt images stay in private
-              object storage and can be downloaded from Register checks.
-            </p>
-            <button className="secondary" disabled={busy} onClick={backup}>
-              <Download />
-              {busy ? "Preparing recovery file…" : "Export recovery file"}
-            </button>
+            <h2>Backup</h2>
+            <p>Save a copy before every update of this site. Restore adds missing records back and never replaces newer ones. Receipt photos are not in the file.</p>
+            <div className="row wrap">
+              <button className="secondary" disabled={busy} onClick={backup}><Download />{busy ? "Working..." : "Save a backup"}</button>
+              <label className="btn">Restore a backup<input className="hide" type="file" disabled={busy} accept="application/json,.json" onChange={(e) => { restore(e.target.files[0]); e.target.value = ""; }} /></label>
+            </div>
+            <p>The last prices stay on this device so the site opens without a signal.</p>
+            <button className="text self" onClick={async () => { await forget("last"); toast("Copy on this device removed. It comes back with the next update."); }}>Remove the copy on this device</button>
           </section>
-
     </>
   );
   return (
@@ -558,13 +591,13 @@ export default function App() {
         <header>
           <button className="home" aria-label="PennyScope deals" onClick={() => go("deals")}><Logo /></button>
           <div className="spacer" />
-          <button className="area" onClick={area} aria-label="Change area"><MapPin /><b>{coords.current ? "GPS" : d.center.zip}</b><ChevronDown /></button>
+          <button className="area" onClick={area} aria-label={"Change area, " + (coords.current ? "GPS" : d.center.zip)}><MapPin /><b>{coords.current ? "GPS" : d.center.zip}</b><ChevronDown /></button>
           <button className="icon" aria-label="Search every saved SKU" onClick={() => catalog("")}><Search /></button>
           <button className="icon bell" aria-label="Alerts" onClick={() => setModal("Alerts")}><Bell />{d.notes.some((v) => !v.seen) && <i />}</button>
         </header>
         <article className={"page v-" + view}>
           {view === "deals" ? <h1 className="hide">Deals</h1> : view === "item" ? <button className="text self" onClick={() => (window.history.length > 1 ? window.history.back() : go("deals"))}>Back</button> : <div className="heading">{!TABS.includes(view) && <button className="text" onClick={() => go("more")}>More</button>}<h1>{views[view][0]}</h1></div>}
-          {issue && <button className="notice" onClick={() => load()}>{issue} Tap to retry.</button>}
+          {issue && <button className="notice" onClick={boot}>{issue}{saved ? " Showing what was saved " + ago(saved) + "." : ""}{held ? " " + num(held) + (held === 1 ? " result is" : " results are") + " waiting to send." : ""} Tap to retry.</button>}
           {content}
         </article>
       </main>

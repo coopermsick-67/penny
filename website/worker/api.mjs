@@ -7,6 +7,7 @@ import {
   all,
   one,
   notEmpty,
+  put,
   bootstrap,
   config,
   locate,
@@ -177,6 +178,14 @@ export async function handle(req, env) {
         clean(args.detail, 350),
       );
       return json({ saved: true });
+    }
+    if (route === "restore") {
+      notEmpty(tables.includes(args.table) && Array.isArray(args.rows) && args.rows.length && args.rows.length <= 200, "Invalid recovery data");
+      const columns = (await all(db, "SELECT name FROM pragma_table_info(?)", args.table)).map((c) => c.name);
+      const rows = args.rows.map((r) => Object.fromEntries(columns.map((c) => [c, r && typeof r[c] !== "object" ? r[c] ?? null : null])));
+      const before = (await one(db, "SELECT count(*) n FROM " + args.table)).n;
+      await put(db, args.table, rows).run();
+      return json({ added: (await one(db, "SELECT count(*) n FROM " + args.table)).n - before });
     }
     if (route === "verify") return json(await record(db, args));
     if (route === "scan") return json(await start(db, args));

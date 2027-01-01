@@ -4,7 +4,7 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(
 const money = (c) => (c == null ? "unknown" : "$" + (c / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
 const CLEARANCE = ["under1", "dollar", "c75", "c50"];
 const LABELS = { confirmed: "Rang $0.01", rang_normal: "Rang normal", not_found: "Not found", pulled: "Pulled", associate_cent: "Associate lookup $0.01", associate_not_found: "Lookup $0.01, not found", tag_price: "Tag price shown" };
-const SIGNALS = { cent: "Showed $0.01", fingerprint: "No clearance price shown", price_gone: "Clearance price missing", clearance: "Clearance price shown", normal: "Regular price", elsewhere: "Seen at another store only" };
+const SIGNALS = { cent: "Showed $0.01", fingerprint: "No clearance price shown", price_gone: "Price record incomplete", clearance: "Clearance price shown", normal: "Regular price", elsewhere: "Seen at another store only" };
 const isLowes = (id) => /^L/.test(id ?? "");
 const floor = (store) => (isLowes(store) ? "$0.02" : "$0.01");
 const at = (text, store) => text.replace("$0.01", floor(store));

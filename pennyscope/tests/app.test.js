@@ -50,7 +50,7 @@ test("import rejects unusable files and changes nothing", () => {
 test("import classifies, keeps the newest repeat and refuses the same file", () => {
   const s = fresh(), text = H + row({}) + row({ clearance: "30", at: "2027-01-01T11:00:00Z" }) + row({ sku: "1099000002", clearance: "", penny: "true" }) + row({ sku: "1099000003", clearance: "60" }) + row({ sku: "1099000004", clearance: "0.01" }) + row({ sku: "1099000005", clearance: "", penny: "false" });
   const r = s.import("a.csv", text);
-  assert.deepEqual([r.added, r.penny, r.clearance50, r.clearance75, r.priceGone, r.notDeals, r.duplicates], [4, 2, 1, 0, 1, 1, 1]);
+  assert.deepEqual([r.added, r.penny, r.clearance50, r.clearance75, r.priceGone, r.notDeals, r.duplicates], [4, 3, 1, 0, 0, 1, 1]);
   assert.equal(get(s, "3844", "1099000001").now, 3000); assert.equal(get(s, "3844", "1099000001").pct, 70);
   const before = counts(s); assert.throws(() => s.import("renamed.csv", text), /already imported/); assert.equal(counts(s), before);
 });

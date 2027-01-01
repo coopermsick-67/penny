@@ -124,9 +124,9 @@ console.log("ok clear messages");
 // 6. Saving one page and adding a list, from the tab the person has open.
 const shop = await ctx.newPage(); await shop.goto("https://www.lowes.com/pl/Ceiling-fans/123?refinement=9&offset=24"); await shop.bringToFront();
 const kept = await send({ action: "savePage" }); assert.deepEqual([kept.ok, kept.products, kept.store], [true, 4, "Lowe's Milford"], JSON.stringify(kept));
-assert.ok((await send({ action: "addLowesPage" })).ok); assert.match((await send({ action: "addLowesPage" })).message, /already/);
+assert.ok((await send({ action: "addPage" })).ok); assert.match((await send({ action: "addPage" })).message, /already/);
 assert.equal((await send({ action: "getStatus" })).lowes.pages.at(-1).url, "https://www.lowes.com/pl/Ceiling-fans/123?refinement=9");
-await shop.goto("https://www.lowes.com/pd/Thing/1"); assert.match((await send({ action: "addLowesPage" })).message, /list, category or search/);
+await shop.goto("https://www.lowes.com/pd/Thing/1"); assert.match((await send({ action: "addPage" })).message, /list, category or search/);
 console.log("ok page capture and scan list");
 if (process.env.SHOT) { await popup.setViewportSize({ width: 372, height: 1150 }); await popup.bringToFront(); await popup.evaluate(() => document.querySelectorAll("details").forEach((d, i) => { d.open = i < 2; })); await popup.screenshot({ path: process.env.SHOT, fullPage: true }); }
 await ctx.close();

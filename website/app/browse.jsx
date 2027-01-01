@@ -9,8 +9,10 @@ export const startFilters = { store: "", q: "", band: "all", sort: "profit", pct
 const day = (t) => (t ? new Date(t).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "America/New_York" }) : "earlier");
 
 export const skuText = (sku) => (isLowes(sku) ? "Lowe's item " : "SKU ") + plainId(sku);
+/** An old count is still worth showing, with its date. */
+export const stockText = (r) => (r.qty != null ? r.qty + " in stock" : r.lastQty != null ? r.lastQty + " for pickup on " + day(r.stockAt) : "Stock unknown");
 /** Lowe's prices come from its website, and a shelf tag can be lower. */
-export const whereText = (r) => (r.source === "lowes_page" && !r.aisle ? "Online price" : placeText(r)) + " · " + (r.qty == null ? "Stock unknown" : r.qty + " in stock");
+export const whereText = (r) => (r.source === "lowes_page" && !r.aisle ? "Online price" : placeText(r)) + " · " + stockText(r);
 export function badges(r) {
   if (r.kind === "rang_normal") return [["RANG NORMAL", "plain"]];
   if (isPenny(r)) return [[isLowes(r.store) ? "2 CENTS $0.02" : "PENNY $0.01", "penny"], [{ confirmed: "CONFIRMED", cent: "LISTED", flag: "NOT CONFIRMED", removed: "PRICE GONE" }[r.kind], r.kind === "confirmed" ? "sure" : "plain"]];
@@ -97,7 +99,7 @@ export function FilterSheet({ built, f, set, close }) {
       {[["under1", "Clearance under $1 only"], ["register", "Register-confirmed pennies only"], ["aisle", "Aisle and bay known"], ["small", "Hide bulky items"], ["aside", "Include set-aside items" + (aside && !f.aside ? " (" + num(aside) + ")" : "")]].map(([k, t]) => (
         <label className="row check" key={k}><input type="checkbox" checked={f[k]} onChange={(e) => change({ [k]: e.target.checked })} />{t}</label>
       ))}
-      <p>Set aside: seen over 7 days ago, not found, rang normal, or a penny lead with a regular price under $20.</p>
+      <p>Set aside: seen over 7 days ago, not found, rang normal here or at two other stores, a large appliance that stores usually pull, or a penny lead with a regular price under $20.</p>
       <p>Profit is a rough estimate after a 13% fee. Penny leads are ranked using your own record: {built.hits.wins} of {built.hits.tries} checks rang at $0.01, or $0.02 at Lowe&apos;s. A confirmed penny with no known regular price is ranked as if worth $50.</p>
       <div className="row"><button className="secondary grow" onClick={() => set({ ...startFilters, store: f.store, q: f.q, band: f.band })}>Reset</button><button className="primary grow" onClick={close}>Show {num(cards.length)} items</button></div>
     </div>

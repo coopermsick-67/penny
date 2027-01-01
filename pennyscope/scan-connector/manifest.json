@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "PennyScope Scan",
-  "version": "2.2.0",
+  "version": "2.3.0",
   "minimum_chrome_version": "116",
   "description": "Scans Home Depot and Lowe's clearance prices in your own browser and sends them to PennyScope.",
   "permissions": [

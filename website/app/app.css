@@ -87,3 +87,10 @@ details.panel.pad[open] { padding-bottom: 16px; }
 .dc-main { gap: 2px; }
 @media (min-width: 821px) { .home { visibility: hidden; } .item-top .primary { flex: 0 0 auto; } .find { grid-template-columns: 260px minmax(0, 1fr) 330px auto; } .find > input, .find > .seg { grid-column: auto; grid-row: 1; } .find > .secondary { grid-column: 4; } }
 @media (min-width: 821px) and (max-width: 1100px) { .find { grid-template-columns: 190px minmax(0, 1fr) 280px auto; } }
+
+.quick { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.quick button { justify-content: center; min-height: 52px; text-align: center; }
+.line.saved .photo { width: 52px; height: 52px; flex: none; }
+.line.saved { padding-inline: 12px; }
+.line.saved .left { min-width: 0; }
+.line.saved b { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }

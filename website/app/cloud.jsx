@@ -67,6 +67,7 @@ export default function Cloud({d,open,reload}){
 }
 
 export function CloudResults({data,open,limit=6,more}){
+  const [now]=useState(()=>Date.now());
   const area=data?.area, c=data?.community, prices=data?.coverage, last=data?.latest;
   const r=last?.zip===area?.zip&&last?.radius===area?.radius?last:null;
   const run=c?.run?.zip===area?.zip&&c?.run?.radius===area?.radius?c?.run:null;
@@ -76,8 +77,8 @@ export function CloudResults({data,open,limit=6,more}){
   const other=reports.filter(x=>x.outcome!=="penny"||x.challenged);
   return <>
       <div className="fields">
-        <div><small>Shopper reports today · ET</small><strong>{run?.indexed?num(today.length):"—"}</strong></div>
-        <div><small>Local $0.01 prices · 24h</small><strong>{prices?.priced?num(prices.exact.length):"—"}</strong></div>
+        <div><small>Shopper reports today · ET</small><strong>{run?.indexed?num(today.length):"None"}</strong></div>
+        <div><small>Local $0.01 prices · 24h</small><strong>{prices?.priced?num(prices.exact.length):"None"}</strong></div>
         <div><small>Stores with prices · 24h</small><strong>{prices?.stores??0} / {area?.count}</strong></div>
         <div><small>Last store attempt</small><strong>{ago(r?.at)}</strong></div>
       </div>
@@ -100,7 +101,7 @@ export function CloudResults({data,open,limit=6,more}){
         {run&&<p>Shopper index · {ago(run.at)} · {num(run.indexed)} recent SKUs · {num(run.checked)} item pages checked · {num(run.queued)} pending · {num(run.mapped)} newly linked IDs · {num(run.rejected)} excluded</p>}
         {r&&<p>Home Depot · {r.attempted??0} stores attempted · {r.checked} with new observations · {r.flags} flags. Up to 12 products per store and 20 stores per scan.</p>}
         {r&&<p>{r.feedConfigured?"Backup feed · "+num(r.feedRows)+" new observations":"No backup store price feed connected."}</p>}
-        {r?.hold>Date.now()&&<p className="warn">Store lookup paused until {new Date(r.hold).toLocaleString()}.</p>}
+        {r?.hold>now&&<p className="warn">Store lookup paused until {new Date(r.hold).toLocaleString()}.</p>}
         {[...run?.issues||[],...r?.issues||[]].map((x,i)=><p className="warn" key={i}>{x}</p>)}
       </details>
       <details>

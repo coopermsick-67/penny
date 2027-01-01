@@ -14,7 +14,7 @@ import {
   stageOf, categoryOf, scoreRows, rowsToCsv, notificationSummary, validateSkuImport, csvExportGuard, isFlagged, bandCounts,
   mergeCatalog, exactAisle, num, sanitizeSettings, storeHasPricedState,
   staleBaselineDays, pruneSelection
-, appendHistory, SEED_LABELS, exportRows, readPageProducts } from "./core.js";
+, appendHistory, SEED_LABELS, exportRows, readPageProducts, pageRefusal, hdListUrl, hdPageUrl } from "./core.js";
 import { TRACKER_ORIGIN, rowsToSend, transferRows, uploadBatchInPage } from "./website.js";
 import { LOWES_MAX_ITEMS, LOWES_MAX_PAGES, LOWES_PAGES, LOWES_STORES, goneRow, isClearanceList, itemUrl, listUrl, lowesRows, pageUrl, parseItems, readLowesPage } from "./lowes.js";
 import { dbGetAll, dbPut, dbPutMany, dbPutManyMulti, dbDeleteMany, metaGet, metaSet, stateMap, feedbackMap, historyMap, seedLabels } from "./db.js";
@@ -26,6 +26,7 @@ const NEG_KEY = "pennytool_itemid_notfound_v3";
 const PAUSE_KEY = "pennyscope_scan_paused";
 const BLOCK_NOTIFY_KEY = "pennyscope_scan_block_notified";
 const STATUS_KEY = "pennyscope_scan_status";
+const HD_MAX_PAGES = 10;
 const AUTO_KEY = "pennyscope_auto";
 const AUTO_ALARM = "pennyscope-auto";
 const HOUR = 3600000;
@@ -542,6 +543,11 @@ async function savePage() {
   const res = await chrome.scripting.executeScript({ target: { tabId: tab.id }, world: "MAIN", func: readPageProducts });
   const found = (res[0] && res[0].result) || [];
   if (!found.length) return { ok: false, message: "No product details found on this page." };
+  return { ok: true, ...await keepHdProducts(found) };
+}
+
+// New SKUs join the scan. A price is saved only with the store the page showed it for.
+async function keepHdProducts(found) {
   const got = await chrome.storage.local.get(MAP_KEY), map = got[MAP_KEY] || {};
   const photos = await metaGet(PHOTO_META, {}), at = new Date().toISOString(), rows = [];
   for (const p of found) {
@@ -558,7 +564,7 @@ async function savePage() {
   const fresh = found.map(p => normSku(p.sku)).filter(s => !catalog.includes(s));
   if (fresh.length) await metaSet("extraSkus", mergeCatalog(extraSkus, fresh));
   if (rows.length) await applyStoreRows(rows, "page-" + Date.now(), await stateMap(), await loadHot(), await feedbackMap(), true, await historyMap());
-  return { ok: true, products: found.length, priced: rows.length, added: new Set(fresh).size, deals: rows.filter(r => isFlagged(r)).length };
+  return { products: found.length, priced: rows.length, added: new Set(fresh).size, deals: rows.filter(r => isFlagged(r)).length };
 }
 
 async function loadCatalogAndMap() {
@@ -1094,6 +1100,68 @@ async function startLowes(trigger) {
   }
 }
 
+// Opens the Home Depot list pages the person added and adds products the scan does not know yet.
+// One page at a time, in its own tab. Any refusal ends the whole scan.
+async function findHdItems() {
+  const lists = await metaGet("hdPages", []);
+  if (!lists.length) return { ok: true };
+  const gap = (await getSettings()).hdPageGapMs ?? 7000;
+  let tab = null, opened = 0, added = 0, read = 0, keepTab = false;
+  hold();
+  try {
+    await chrome.storage.local.set({ [PAUSE_KEY]: false });
+    tab = await chrome.tabs.create({ url: "about:blank", active: false });
+    for (const [n, list] of lists.entries()) {
+      const inList = new Set();
+      for (let i = 0; i < HD_MAX_PAGES; i++) {
+        await setProgress("Looking for new items: " + list.title + ", page " + (i + 1) + ". " + added + " new.", "running", { percent: Math.round(((n + i / HD_MAX_PAGES) / lists.length) * 100), store: "Home Depot", newFinds: 0 });
+        await waitWhilePaused(tab.id);
+        if (opened++) await sleep(gap + Math.random() * gap * 0.6);
+        await chrome.tabs.update(tab.id, { url: hdPageUrl(list.url, i) });
+        const page = await readHdTab(tab.id);
+        if (page.blocked) {
+          keepTab = true;
+          await notifyOnceBlocked("Home Depot stopped the scan with " + page.blocked + ".", "blocked-scan");
+          await setProgress("Stopped. Home Depot answered with " + page.blocked + " while looking for new items. " + added + " new items are saved. Look at the Home Depot tab, wait a while, then scan again.", "blocked");
+          return { ok: false, reason: "blocked", code: page.blocked };
+        }
+        const fresh = page.products.filter(p => !inList.has(p.itemId));
+        if (!fresh.length) break; // the last page, or the same page again
+        for (const p of fresh) inList.add(p.itemId);
+        const kept = await keepHdProducts(fresh);
+        added += kept.added; read += fresh.length;
+      }
+    }
+    await metaSet("hdFound", { at: Date.now(), read, added });
+    return { ok: true, read, added };
+  } catch (e) {
+    await setProgress("Could not look for new items: " + String(e.message || e).slice(0, 120) + ". Scanning the known items.", "running");
+    return { ok: true, read, added };
+  } finally {
+    if (tab && !keepTab) await chrome.tabs.remove(tab.id).catch(() => {});
+    release();
+  }
+}
+async function readHdTab(tabId) {
+  const deadline = Date.now() + 45000;
+  await sleep(600);
+  while (Date.now() < deadline) {
+    const t = await chrome.tabs.get(tabId).catch(() => null);
+    if (!t) throw new Error("the Home Depot tab was closed");
+    if (t.status === "complete") break;
+    await sleep(400);
+  }
+  const look = async func => ((await chrome.scripting.executeScript({ target: { tabId }, world: "MAIN", func }))[0] || {}).result;
+  let products = [];
+  for (let i = 0; i < 3 && !products.length; i++) {
+    if (i) await sleep(1500);
+    const blocked = await look(pageRefusal);
+    if (blocked) return { blocked, products: [] };
+    products = await look(readPageProducts) || [];
+  }
+  return { blocked: "", products };
+}
+
 // Continuous mode. Everything lives in storage, so it survives Chrome restarting the worker.
 async function getAuto() {
   const a = (await chrome.storage.local.get(AUTO_KEY))[AUTO_KEY] || {};
@@ -1107,7 +1175,9 @@ async function saveAuto(change) {
   return a;
 }
 async function runChain(chain, trigger, ck = null) {
-  const r = chain === "hd" ? await startRun("deep", trigger, ck) : await startLowes(trigger);
+  if (running) return { ok: false, reason: "already running" };
+  let r = chain === "hd" && !ck ? await findHdItems() : { ok: true };
+  if (r.ok) r = chain === "hd" ? await startRun("deep", trigger, ck) : await startLowes(trigger);
   if (r.reason === "already running") return r;
   const a = await getAuto(), next = { ...a.next }, stop = { ...a.stop }, wait = a.hours * HOUR;
   const slow = r.reason === "throttled" || /429/.test(r.code || "");
@@ -1229,7 +1299,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           catalogCount: catalog.length, mappedCount: catalog.filter(s => mapped[s]).length,
           storeCount: STORES.length, unseen,
           newFinds: finds.filter(f => !f.baseline && !f.seen).length, bandCounts: bandCounts(stateRows),
-          auto: await getAuto(), lowes: { pages: await metaGet("lowesPages", LOWES_PAGES), items: (await metaGet("lowesItems", [])).length, prices: stateRows.filter(r => /^L/.test(r.store)).length, storeCount: Object.keys(LOWES_STORES).length }
+          auto: await getAuto(), lowes: { pages: await metaGet("lowesPages", LOWES_PAGES), items: (await metaGet("lowesItems", [])).length, prices: stateRows.filter(r => /^L/.test(r.store)).length, storeCount: Object.keys(LOWES_STORES).length },
+          hd: { pages: await metaGet("hdPages", []), found: await metaGet("hdFound", null) }
         });
       } else if (msg.action === "runDeep") {
         const ck = await loadCheckpoint();
@@ -1252,16 +1323,18 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         const auto = await saveAuto({ hd: !!msg.value.hd, lowes: !!msg.value.lowes, hours: Number(msg.value.hours), send: !!msg.value.send, next, stop });
         launch(autoTick());
         sendResponse({ ok: true, auto });
-      } else if (msg.action === "addLowesPage") {
-        const [tab] = await chrome.tabs.query({ active: true, currentWindow: true }), url = listUrl(msg.url || (tab && tab.url));
-        const list = await metaGet("lowesPages", LOWES_PAGES);
-        if (!url) return sendResponse({ ok: false, message: "Open a Lowe's list, category or search page first." });
+      } else if (msg.action === "addPage") {
+        // The open tab decides which store's scan gets the page.
+        const [tab] = await chrome.tabs.query({ active: true, currentWindow: true }), at = msg.url || (tab && tab.url);
+        const hd = hdListUrl(at), url = hd || listUrl(at), key = hd ? "hdPages" : "lowesPages", name = hd ? "Home Depot" : "Lowe's", max = hd ? 10 : 20;
+        if (!url) return sendResponse({ ok: false, message: "Open a Home Depot or Lowe's list, category or search page first." });
+        const list = await metaGet(key, hd ? [] : LOWES_PAGES);
         if (list.some(p => p.url === url)) return sendResponse({ ok: false, message: "That page is already in the scan." });
-        if (list.length >= 20) return sendResponse({ ok: false, message: "The Lowe's scan holds 20 pages. Remove one first." });
-        await metaSet("lowesPages", [...list, { title: String((tab && tab.title) || "Lowe's page").split(/ [|-] /)[0].slice(0, 60), url }]);
-        sendResponse({ ok: true });
-      } else if (msg.action === "removeLowesPage") {
-        await metaSet("lowesPages", (await metaGet("lowesPages", LOWES_PAGES)).filter(p => p.url !== msg.url));
+        if (list.length >= max) return sendResponse({ ok: false, message: "The " + name + " scan holds " + max + " pages. Remove one first." });
+        await metaSet(key, [...list, { title: String((tab && tab.title) || name + " page").split(/ [|-] /)[0].slice(0, 60), url }]);
+        sendResponse({ ok: true, store: name });
+      } else if (msg.action === "removePage") {
+        for (const [key, d] of [["hdPages", []], ["lowesPages", LOWES_PAGES]]) { const list = await metaGet(key, d); if (list.some(p => p.url === msg.url)) await metaSet(key, list.filter(p => p.url !== msg.url)); }
         sendResponse({ ok: true });
       } else if (msg.action === "importLowes") {
         const have = await metaGet("lowesItems", []), all = [...new Set([...have, ...parseItems(msg.text)])].slice(0, 5000);

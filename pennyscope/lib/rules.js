@@ -2,8 +2,8 @@
 //
 // An item is the latest observation of one SKU at one store:
 //   signal: "cent"         Home Depot showed $0.01 here
-//           "fingerprint"  clearance status with no price shown, and reported penny by the scanner
-//           "price_gone"   clearance status with no price shown, not enough to call a fingerprint
+//           "fingerprint"  clearance status with no price shown
+//           "price_gone"   a price with no earlier price beside it, or an old report of a missing one
 //           "clearance"    a clearance price was shown here
 //           "normal"       scanned, regular price
 //           "elsewhere"    reported at another store only, never observed here
@@ -85,7 +85,7 @@ export function ageDays(i, now) {
   return Number.isFinite(t) ? Math.max(0, (now - t) / DAY) : null;
 }
 
-const PULL = /refrigerator|freezer|\bwasher\b|\bdryer\b|dishwasher|wall oven|gas range|electric range|cooktop|water heater|air conditioner|furnace/i;
+const PULL = /refrigerator|freezer|(?<!pressure )\bwasher\b|\bdryer\b|dishwasher|wall oven|gas range|electric range|cooktop|water heater|air conditioner|furnace/i;
 
 /**
  * Penny score 0 to 100 at one store. A ranking, not a measured probability.
@@ -97,7 +97,7 @@ export function pennyScore(i, ctx, now) {
   if (i.label === "rang_normal") return { score: 5, why: ["Rang normal price at this store's register"] };
   const why = [];
   let s = { cent: 78, fingerprint: 55, price_gone: 35, elsewhere: 10, normal: 1, clearance: 8 }[i.signal] ?? 1;
-  const names = { cent: `${chain} showed ${floor} here`, fingerprint: "Clearance status with no price shown here", price_gone: "Clearance price missing, weak signal", elsewhere: "Reported at another store only", normal: "Regular price here", clearance: "Clearance price still shown, not a penny now" };
+  const names = { cent: `${chain} showed ${floor} here`, fingerprint: "Clearance status with no price shown here", price_gone: "Price record incomplete, weak signal", elsewhere: "Reported at another store only", normal: "Regular price here", clearance: "Clearance price still shown, not a penny now" };
   why.push(`${names[i.signal] ?? "No signal"}: start at ${s}`);
   const add = (n, t) => { if (n) { s += n; why.push(`${n > 0 ? "+" : ""}${n} ${t}`); } };
   if (i.signal === "clearance" && isPair(i.was, i.now)) add(Math.floor(pctOff(i.was, i.now) / 5), `${pctOff(i.was, i.now)}% off already`);
@@ -106,7 +106,7 @@ export function pennyScore(i, ctx, now) {
     if (i.stock > 0) add(6, `store stock ${i.stock}`);
     else if (i.stock === 0) add(-4, "store stock shows 0");
     if (ctx.confirmedElsewhere) add(9, "confirmed penny at another tracked store");
-    if (ctx.rangNormalElsewhere) add(-12, "rang normal at another tracked store");
+    if (ctx.rangNormalElsewhere) add(ctx.confirmedElsewhere ? -12 : -25, "rang normal at another tracked store");
     if (ctx.pennyElsewhere >= 2) add(8, `same signal at ${ctx.pennyElsewhere} other stores`);
     else if (ctx.pennyElsewhere === 1) add(4, "same signal at 1 other store");
     if (ctx.normalElsewhere) add(-4, "regular price at another store");

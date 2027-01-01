@@ -117,15 +117,15 @@ export async function bootstrap(db, write) {
     await db.batch(statements);
     page++;
   }
-  if (write && page >= seed.length) await applyPatch(db);
-  return { page, pages: seed.length, ready: page >= seed.length };
+  const changed = write && page >= seed.length && await applyPatch(db);
+  return { page, pages: seed.length, ready: page >= seed.length, changed: !!changed };
 }
 // Recovered register prices and photo locations. Runs once per patch version and
 // only fills gaps, so nothing the owner recorded is replaced.
 const productPhoto = (u) => (/^https:\/\/(images\.thdstatic\.com|mobileimages\.lowes\.com)\/[\w\/.%~-]+(\?[\w=&.%-]*)?$/.test(u ?? "") && u.length < 400 ? u : null);
 async function applyPatch(db) {
   const done = await one(db, "SELECT value FROM preferences WHERE key='patch'");
-  if (Number(done?.value || 0) >= PATCH) return;
+  if (Number(done?.value || 0) >= PATCH) return false;
   const ops = [];
   for (let i = 0; i < patch.photos.length; i += 200)
     ops.push(q(db, `UPDATE products SET image=(SELECT json_extract(value,'$[1]') FROM json_each(?1) WHERE json_extract(value,'$[0]')=products.sku)
@@ -143,6 +143,7 @@ async function applyPatch(db) {
   }
   ops.push(q(db, "INSERT INTO preferences(key,value) VALUES('patch',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", String(PATCH)));
   await db.batch(ops);
+  return true;
 }
 export async function config(db) {
   const prefs = Object.fromEntries(
@@ -195,7 +196,8 @@ export async function locate(db, zipcode, radius, coords, all_ = false) {
     center,
     radius,
   );
-  return { center, stores: list };
+  // The store list spells some areas in lower case, like "(colerain)".
+  return { center, stores: list.map((s) => ({ ...s, name: s.name.replace(/\(([a-z])/g, (_, c) => "(" + c.toUpperCase()) })) };
 }
 export const productFields =
   "p.name,p.brand,p.dept,p.model,p.internet,p.upc,p.image,p.link,p.priority,p.online as web,p.webAt,p.valid";
@@ -249,7 +251,7 @@ export async function snapshot(db, args) {
     ),
     q(
       db,
-      "SELECT v.*,p.dept,p.brand FROM verifications v LEFT JOIN products p USING(sku) ORDER BY day DESC,at DESC,v.rowid DESC LIMIT 5000",
+      "SELECT v.*,p.name,p.dept,p.brand FROM verifications v LEFT JOIN products p USING(sku) ORDER BY day DESC,at DESC,v.rowid DESC LIMIT 5000",
     ),
     q(db, "SELECT * FROM watchlists ORDER BY at DESC"),
     q(db, "SELECT * FROM notifications ORDER BY at DESC LIMIT 100"),
@@ -951,9 +953,10 @@ export async function record(db, x) {
   const file = x.file
     ? notEmpty(/^[a-f0-9-]{36}$/.test(x.file), "Invalid receipt") && x.file
     : null;
-  const at = Date.now(),
-    day = new Date(at).toISOString().slice(0, 10),
-    id = uuid();
+  // A result saved without a signal arrives later, with its own id and time.
+  const now = Date.now(), id = x.id ?? uuid(), at = x.at ?? now, day = new Date(at).toISOString().slice(0, 10);
+  notEmpty(/^[a-f0-9-]{36}$/.test(id) && Number.isSafeInteger(at) && at <= now + 300000 && at > now - 30 * 86400000, "Invalid result time");
+  if (await one(db, "SELECT 1 FROM verifications WHERE id=?", id)) return { id, saved: false };
   const p = await one(
     db,
     "SELECT * FROM store_products WHERE store=? AND sku=?",

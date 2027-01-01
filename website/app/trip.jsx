@@ -3,8 +3,9 @@ import { useEffect, useMemo, useState } from "react";
 import { Download, FileDown, Navigation, Printer } from "lucide-react";
 import { Empty, Photo, csv, date, download } from "./common";
 import { directions } from "./geo";
+import { evidence } from "./deals";
 import { dollars, priceText, skuText } from "./browse";
-import { isPenny, pctOff, placeText } from "../lib/deals.mjs";
+import { placeText } from "../lib/deals.mjs";
 import { kOf, miles } from "../lib/engine.mjs";
 
 const ROAD = 1.3; // Roads run longer than a straight line. An assumption.
@@ -54,9 +55,9 @@ export function Trip({ built, stores, center, cost, watch, open, check, toast })
         {path.length > 0 && <div className="row wrap">
           <a className="primary" target="_blank" rel="noreferrer" href={maps}><Navigation />Directions</a>
           <button className="secondary" onClick={offline}><FileDown />Save for offline</button>
-          <button className="secondary" onClick={() => csv(path.flatMap((s) => s.a).map((r) => ({ ...r, local: r.now, base: r.was, liveQty: r.qty, label: isPenny(r) ? 3 : r.kind === "rang_normal" ? 7 : pctOff(r.was, r.now) >= 75 ? 5 : 6, penny: r.score })))}><Download />CSV</button>
+          <button className="secondary" onClick={() => csv(path.flatMap((s) => s.a).map((r) => ({ ...r, local: r.now, base: r.was, liveQty: r.qty, evidence: evidence({ ...r, local: r.now, base: r.was }) })))}><Download />CSV</button>
           <button className="secondary" onClick={() => window.print()}><Printer />Print</button>
-          {old.length > 0 && <button className="text" onClick={() => choose(old.map((s) => s.store).filter((id) => stops.some((s) => s.store === id)).slice(0, 4))}>Use last trip's stops</button>}
+          {old.length > 0 && <button className="text" onClick={() => choose(old.map((s) => s.store).filter((id) => stops.some((s) => s.store === id)).slice(0, 4))}>Use last trip&apos;s stops</button>}
         </div>}
         <details><summary>How this is estimated</summary><p>Clearance counts its full estimated profit. Penny leads count at your own success rate, {built.hits.wins} of {built.hits.tries}. Miles are straight lines plus 30%, not live traffic. Driving costs ${Number(cost).toFixed(2)} a mile, which you can change in Settings.</p></details>
       </section>

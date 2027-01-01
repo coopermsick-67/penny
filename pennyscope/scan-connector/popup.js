@@ -9,10 +9,10 @@ async function refresh() {
     $("counts").innerHTML =
       "Penny leads <b>" + (c.penny || 0) + "</b>, clearance 50%+ <b>" + (c.clearance50Plus || 0) + "</b><br>" +
       "New finds waiting <b>" + s.newFinds + "</b><br>" +
-      "Home Depot: " + s.mappedCount.toLocaleString() + " of " + s.catalogCount.toLocaleString() + " SKUs can be priced, " + s.storeCount + " stores<br>" +
+      "Home Depot: " + s.mappedCount.toLocaleString() + " of " + s.catalogCount.toLocaleString() + " SKUs can be priced, " + s.storeCount + " stores, " + s.hd.pages.length + " pages" + (s.hd.found ? ", " + (s.hd.found.read ? s.hd.found.added + " new items last time" : "which could not be read last time") : "") + "<br>" +
       "Lowe's: " + s.lowes.pages.length + " pages, " + s.lowes.items + " items, " + s.lowes.prices + " saved prices";
     drawAuto(s.auto);
-    drawPages(s.lowes.pages);
+    drawPages("hdPages", s.hd.pages); drawPages("lowesPages", s.lowes.pages);
     const p = s.progress || {};
     $("status").textContent = p.text || "Idle.";
     $("fill").style.width = Math.max(0, Math.min(100, p.percent || 0)) + "%";
@@ -38,13 +38,14 @@ function drawAuto(a) {
   $("autoState").textContent = list.some(([k]) => a.stop[k]) ? "needs you" : list.length ? "on" : "off";
   $("autoNext").textContent = list.map(([k, n]) => n + (a.stop[k] ? " stopped after " + a.stop[k] + ". Click Resume to try again." : " scans next: " + when(a.next[k]) + ".")).join(" ");
 }
-let drawn = "";
-function drawPages(pages) {
-  if (drawn === (drawn = JSON.stringify(pages))) return;
-  $("lowesPages").replaceChildren(...pages.map(p => {
+const drawn = {};
+function drawPages(id, pages) {
+  if (drawn[id] === (drawn[id] = JSON.stringify(pages))) return;
+  if (!pages.length) return $(id).replaceChildren(Object.assign(document.createElement("div"), { className: "small", textContent: "None yet. Only products already in the list are scanned." }));
+  $(id).replaceChildren(...pages.map(p => {
     const row = document.createElement("div"), name = document.createElement("span"), x = document.createElement("button");
     row.className = "page"; name.textContent = p.title; name.title = p.url; x.textContent = "Remove"; x.setAttribute("aria-label", "Remove " + p.title);
-    x.onclick = async () => { await send({ action: "removeLowesPage", url: p.url }); refresh(); };
+    x.onclick = async () => { await send({ action: "removePage", url: p.url }); refresh(); };
     row.append(name, x); return row;
   }));
 }
@@ -52,7 +53,7 @@ for (const id of ["autoHd", "autoLowes", "autoSend", "autoHours"]) $(id).onchang
   await send({ action: "setAuto", value: { hd: $("autoHd").checked, lowes: $("autoLowes").checked, send: $("autoSend").checked, hours: $("autoHours").value } });
   $(id).blur(); refresh();
 };
-$("addPage").onclick = async () => { const r = await send({ action: "addLowesPage" }); $("msg").textContent = r && r.ok ? "Page added to the Lowe's scan." : (r && r.message) || "Could not add this page."; refresh(); };
+$("addPage").onclick = async () => { const r = await send({ action: "addPage" }); $("msg").textContent = r && r.ok ? "Page added to the " + r.store + " scan." : (r && r.message) || "Could not add this page."; refresh(); };
 $("runLowes").onclick = async () => { const r = await send({ action: "runLowes" }); if (r && !r.ok) $("msg").textContent = r.message || r.reason; refresh(); };
 $("runDeep").onclick = async () => { await send({ action: "runDeep" }); refresh(); };
 $("mode").onchange = () => send({ action: "setMode", value: $("mode").value });

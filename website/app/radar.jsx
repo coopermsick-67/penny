@@ -56,8 +56,7 @@ export function Entry({data,chosen,done}){
     }catch(e){fail(e.message)}finally{lock(false)}
   }
   return <form ref={formRef} className="ps-entry stack" onSubmit={save}>
-    <h3>Log a price you just checked</h3>
-    {method==="shelf"&&<div>
+        {method==="shelf"&&<div>
       <label className="btn">Read a shelf label
         <input hidden type="file" accept="image/png,image/jpeg,image/webp" disabled={busy}
           onChange={e=>{readLabel(e.target.files?.[0]);e.target.value=""}}/>

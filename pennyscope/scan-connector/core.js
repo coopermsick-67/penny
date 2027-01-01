@@ -414,7 +414,9 @@ export function huntEligible(row, opts = {}) {
   return true;
 }
 
-const SCORE_BASE = { cent: 82, penny: 55, price_gone: 42, dollar: 48, "90": 38, "75": 28, "50": 18, "25": 10, clearance: 8, normal: 5, review: 0 };
+// Both register pennies that were scanned first had no price and could not be ordered,
+// so price_gone is not a weaker lead than the orderable fingerprint.
+const SCORE_BASE = { cent: 82, penny: 55, price_gone: 55, dollar: 48, "90": 38, "75": 28, "50": 18, "25": 10, clearance: 8, normal: 5, review: 0 };
 
 export function scoreBand(score) {
   return score >= 80 ? "very likely" : score >= 65 ? "likely" : score >= 50 ? "possible" : score >= 35 ? "watch" : "low";
@@ -456,7 +458,7 @@ export function scoreRow(row, context = {}) {
   add(traj.points, traj.label);
   if (context.confirmedNearby) add(context.confirmedNearbyPoints || 9, "register confirmed penny at a nearby store");
   else if (context.associateNearby) add(5, "associate $0.01 lookup at a nearby store");
-  if (context.rangNormalElsewhere) add(-6, "rang normal at another store");
+  if (context.rangNormalElsewhere) add(context.confirmedNearby ? -10 : -20, "rang normal at another store");
   const track = context.storeTrack;
   if (track && track.total >= 3) {
     const rate = track.confirmed / track.total;
@@ -850,4 +852,23 @@ export function readPageProducts() {
       penny: !!(price && ful && ful.v.anchorStoreStatusType === "CLEARANCE" && !price.v.clearance && opts.some(o => o.fulfillable)) });
   }
   return [...out.values()].filter(p => /^(\d{6}|\d{10})$/.test(String(p.sku).replace(/^0+/, "")));
+}
+
+// Home Depot list pages the person adds to the scan.
+export function hdListUrl(v) {
+  try {
+    const u = new URL(v);
+    if (u.origin !== "https://www.homedepot.com" || !/^\/(b|s|c)\/./.test(u.pathname)) return "";
+    u.searchParams.delete("Nao"); u.hash = "";
+    return u.href;
+  } catch { return ""; }
+}
+export const hdPageUrl = (url, page) => { const u = new URL(url); if (page) u.searchParams.set("Nao", String(page * 24)); return u.href; };
+
+// Runs inside a store page. Says why the store refused, or nothing.
+export function pageRefusal() {
+  const nav = performance.getEntriesByType("navigation")[0], status = (nav && nav.responseStatus) || 0;
+  if (status === 403 || status === 429) return "HTTP " + status;
+  const text = (document.title || "") + " " + ((document.body && document.body.innerText) || "").slice(0, 1500);
+  return /access denied|pardon our interruption|are you a robot|verify you are (a )?human|unusual traffic/i.test(text) ? "a check page" : "";
 }

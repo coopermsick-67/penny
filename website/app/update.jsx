@@ -39,9 +39,10 @@ export function Update({ last, reload, toast, preset, version }) {
           <summary>Scan Home Depot</summary>
           <ol className="steps">
             <li>On your computer, sign in at homedepot.com and keep that tab open. Keep this site open in another tab.</li>
-            <li>Click the PennyScope Scan button in Chrome, then <b>Scan Home Depot</b>. It checks every saved SKU at all 18 stores.</li>
+            <li>Click the PennyScope Scan button in Chrome, then <b>Scan Home Depot</b>. It prices the items whose Internet number is known, at all 18 stores. That is about a quarter of the saved SKUs.</li>
             <li>Click <b>Send results to website</b>. Or download the CSV and import it below.</li>
           </ol>
+          <p>To find items that are not saved yet, open a Home Depot clearance, category or search page and click <b>Add this page to the scan</b>. Every scan then reads that list first and prices what is new.</p>
           <a className="secondary self" href="https://www.homedepot.com/" target="_blank" rel="noreferrer">Open Home Depot<ExternalLink /></a>
         </details>
         <details>
@@ -51,7 +52,7 @@ export function Update({ last, reload, toast, preset, version }) {
             <li>Click <b>Scan Lowe&apos;s</b> in the scanner. It opens its own tab and reads the clearance pages slowly.</li>
             <li>Click <b>Send results to website</b>. For another store, change My Store and scan again.</li>
           </ol>
-          <p>To cover more, open any Lowe&apos;s list page and click <b>Add this page to the Lowe&apos;s scan</b>. Lowe&apos;s website does not match the shelf price on clearance, so check the tag.</p>
+          <p>To cover more, open any Lowe&apos;s list page and click <b>Add this page to the scan</b>. Lowe&apos;s website does not match the shelf price on clearance, so check the tag.</p>
           <a className="secondary self" href="https://www.lowes.com/" target="_blank" rel="noreferrer">Open Lowe&apos;s<ExternalLink /></a>
         </details>
         <details>
@@ -66,7 +67,7 @@ export function Update({ last, reload, toast, preset, version }) {
         <details>
           <summary>Find $0.01 and $0.02 items in the store</summary>
           <ol className="steps">
-            <li>Start with cards marked PENNY, 2 CENTS or PRICE GONE. Lowe&apos;s rarely shows $0.02 online, so a clearance price that disappeared is the best hint.</li>
+            <li>Start with cards marked PENNY, 2 CENTS or PRICE GONE. Most of them will ring at a normal price. Lowe&apos;s rarely shows $0.02 online, so a clearance price that disappeared is the best hint.</li>
             <li>Scan the barcode with the store&apos;s own app or a price checker.</li>
             <li>Open the item here and tap <b>Record result</b>. For an item that is not saved yet, use More, then <b>Log a price</b>.</li>
           </ol>

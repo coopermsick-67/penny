@@ -19,12 +19,12 @@ names=subprocess.check_output(["git","ls-files","-z"]).decode().strip("\0").spli
 exclude=set("""app/cloud.jsx app/discovery.jsx data/seed.mjs scripts/prepare.py scripts/pack.mjs
 scripts/clean-release.py scripts/map.py scripts/holdout.mjs worker/cloud.mjs worker/community.mjs
 worker/monitor.mjs worker/continuous.mjs""".split())
-keep=set(""".gitignore .npmrc cloudflare-env.d.ts components.json drizzle.config.ts eslint.config.mjs
+keep=set(""".gitignore .npmrc cloudflare-env.d.ts drizzle.config.ts eslint.config.mjs
 next.config.ts package-lock.json package.json postcss.config.mjs tsconfig.json vite.config.ts
 data/zips.json public/favicon.svg public/inter.woff2 public/manrope.woff2 docs/Directory.md
 docs/Manrope-OFL.txt docs/Inter-OFL.txt docs/hd-license.txt tests/radar.mjs tests/sqlite.mjs
 tests/replay.mjs tests/v81.mjs tests/bench.mjs""".split())
-dirs=("app/","components/","db/","drizzle/","hooks/","lib/","public/roads/","public/vendor/","scripts/","vendor/","worker/")
+dirs=("app/","db/","drizzle/","lib/","public/roads/","public/vendor/","scripts/","vendor/","worker/")
 for name in names:
     if name in exclude or not(name in keep or name.startswith(dirs)): continue
     path=Path(name)

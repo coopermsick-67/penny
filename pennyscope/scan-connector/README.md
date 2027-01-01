@@ -14,8 +14,14 @@ After an update, replace the folder and press the reload arrow on the card. Chro
 
 1. Sign in at homedepot.com and leave that tab open.
 2. Open your PennyScope website in another tab and sign in.
-3. Click the scanner, then **Scan Home Depot**. It checks every SKU it can price at 18 stores.
+3. Click the scanner, then **Scan Home Depot**. It prices every SKU whose Internet number it knows, at 18 stores. The popup shows how many that is.
 4. Click **Send results to website**, or use **Files and settings** to download a CSV.
+
+### Find products it does not know yet
+
+Open a Home Depot clearance, category or search page and click **Pages to scan**, then **Add this page to the scan**. Every new scan first reads that list, up to 10 pages of it, adds the products it does not know, then prices them at all stores. You can add 10 lists. No list is included, because which one is useful depends on what you resell.
+
+This part was tested on an imitation page only. If the popup says a list could not be read, the live page looks different: use **Save products on this page** instead.
 
 ## Scan Lowe's
 
@@ -23,7 +29,7 @@ After an update, replace the folder and press the reload arrow on the card. Chro
 2. Click **Scan Lowe's**. It opens its own tab, reads your list pages slowly, then looks up single items, and closes the tab.
 3. Click **Send results to website**. For another store, change My Store and scan again.
 
-Two clearance pages are included. To add more, open any Lowe's list, category or search page and click **Add this page to the Lowe's scan**. To follow single items, use **Add items to scan** with the item numbers from the shelf tags. Each scan reads up to 15 pages a list and 60 single items.
+Two clearance pages are included. To add more, open any Lowe's list, category or search page and click **Add this page to the scan**. To follow single items, use **Add items to scan** with the item numbers from the shelf tags. Each scan reads up to 15 pages a list and 60 single items.
 
 - Prices are the ones lowes.com shows for that store. Clearance on the shelf can be lower.
 - $0.02 rarely shows online. When a clearance price disappears, the item becomes a **PRICE GONE** lead. Only the register proves $0.02.

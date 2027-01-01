@@ -12,11 +12,18 @@ export async function deals(db, args) {
   const scope = JSON.stringify(stores.map((s) => s.store));
   const found = await all(db, `SELECT store,sku,at,local,base,flag,status,aisle,bay,qty,stockAt,previous,issue,source FROM store_products
     WHERE store IN (SELECT value FROM json_each(?)) AND (
-      (at>=? AND at<=? AND issue IS NULL AND (flag=1 OR (local>0 AND local<=${FLOOR_SQL("store")}) OR (local>1 AND local*2<=base) OR (status='CLEARANCE' AND local IS NULL AND previous>1)))
+      (at>=? AND at<=? AND issue IS NULL AND (flag=1 OR (local>0 AND local<=${FLOOR_SQL("store")}) OR (local>1 AND local*2<=base) OR (status='CLEARANCE' AND local IS NULL)))
       OR (store,sku) IN (SELECT store,sku FROM watchlists)
       OR (store,sku) IN (SELECT store,sku FROM verifications WHERE outcome IN ('cent','bought','other')))
     ORDER BY at DESC LIMIT 20001`, scope, now - 30 * DAY, now + 60000);
-  const checks = await all(db, "SELECT store,sku,at,day,outcome,price FROM verifications WHERE store IN (SELECT value FROM json_each(?)) ORDER BY day DESC,at DESC LIMIT 5000", scope);
+  const checks = await all(db, `SELECT store,sku,at,day,outcome,price FROM verifications WHERE store IN (SELECT value FROM json_each(?)) ORDER BY day DESC,at DESC LIMIT 5000`, scope);
+  // The last real scan of that item in the week before each register result shows which signals work.
+  const scans = await all(db, `SELECT v.store,v.sku,v.day,o.at,o.status,o.flag,o.local FROM verifications v JOIN price_observations o ON o.store=v.store AND o.sku=v.sku
+    WHERE v.outcome IN ('cent','bought','other') AND v.store IN (SELECT value FROM json_each(?)) AND o.trust!='context' AND o.status NOT IN ('ARCHIVE','AISLEBAY','')
+      AND o.source NOT LIKE 'Owner %' AND o.at<=CASE WHEN v.at>0 THEN v.at-60000 ELSE unixepoch(v.day||'T17:00:00Z')*1000 END AND o.at>=unixepoch(v.day||'T00:00:00Z')*1000-${7 * DAY}
+    ORDER BY o.at`, scope);
+  const before = new Map(scans.map((s) => [s.store + "/" + s.sku + "/" + s.day, { status: s.status, flag: s.flag, local: s.local }]));
+  for (const c of checks) c.before = before.get(c.store + "/" + c.sku + "/" + c.day) ?? null;
   const skus = [...new Set([...found, ...checks].map((r) => r.sku))];
   const [products, sales, held] = await Promise.all([
     all(db, "SELECT sku,name,brand,model,internet,upc,image,link FROM products WHERE sku IN (SELECT value FROM json_each(?))", JSON.stringify(skus)),

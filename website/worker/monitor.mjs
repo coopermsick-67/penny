@@ -1,5 +1,5 @@
 import {scheduleInfo,configure,claimDue} from "./continuous.mjs";
-import { all, one, q, uuid, notEmpty, config, locate } from "./store.mjs";
+import { one, q, uuid, notEmpty, config, locate } from "./store.mjs";
 import { clean, DAY } from "../lib/engine.mjs";
 
 const MIN = 60000;

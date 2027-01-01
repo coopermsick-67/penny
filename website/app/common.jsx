@@ -1,22 +1,9 @@
 "use client";
 import React, { useState, useEffect, useRef } from "react";
-import {
-  X,
-  Box,
-  Check,
-  Bookmark,
-  MapPin,
-  ScanLine,
-  Camera,
-  ImagePlus,
-  LoaderCircle,
-  ClipboardCheck,
-  FileText,
-  TriangleAlert,
-} from "lucide-react";
+import { X, Box, ScanLine, Camera, ImagePlus, ClipboardCheck } from "lucide-react";
 import { labels, gtin, typed, outcomes, outcomeText, floorOf, floorText, isLowes, plainId, cents } from "../lib/engine.mjs";
 export const num = (n) => Number(n || 0).toLocaleString("en-US");
-export const usd = (v) => (v == null ? "Unknown" : "$" + (v / 100).toFixed(2));
+export const usd = (v) => (v == null ? "Unknown" : (v < 0 ? "-$" : "$") + (Math.abs(v) / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
 export const date = (t) =>
   t
     ? new Date(t).toLocaleString("en-US", {
@@ -43,14 +30,15 @@ export const loc = (r) =>
   r.aisle ? r.aisle + (r.bay ? " / " + r.bay : "") : "Unknown";
 export async function post(route, data = {}) {
   const b = data instanceof Blob;
-  const r = await fetch("/api/" + route, {
+  let r;
+  try { r = await fetch("/api/" + route, {
     method: "POST",
     headers: {
       "X-MAC": "v8",
       ...(!b ? { "Content-Type": "application/json" } : {}),
     },
     body: b ? data : JSON.stringify(data),
-  });
+  }); } catch { throw Object.assign(Error("No connection."), { offline: true }); }
   if (!r.headers.get("content-type")?.includes("json"))
     throw Error(
       "Cannot reach the private service. Check your connection and reload.",
@@ -68,43 +56,11 @@ export function download(name, value, type) {
 }
 export function csv(rows) {
   const data = [
-    [
-      "Store",
-      "SKU",
-      "Product",
-      "Brand",
-      "Internet",
-      "UPC",
-      "Aisle",
-      "Bay",
-      "Classification",
-      "Local USD",
-      "Reference USD",
-      "Inventory",
-      "Penny score",
-      "Availability score",
-      "Trip",
-      "Last observed UTC",
-      "Source",
-    ],
+    ["Store", "SKU", "Product", "Brand", "Internet", "UPC", "Aisle", "Bay", "What was seen", "Price USD", "Regular USD", "Stock", "Last seen UTC", "Source"],
     ...rows.map((x) => [
-      x.store,
-      x.sku,
-      x.name,
-      x.brand,
-      x.internet,
-      x.upc,
-      x.aisle,
-      x.bay,
-      labels[x.label],
-      x.local == null ? "" : usd(x.local),
-      x.base == null ? "" : usd(x.base),
-      x.liveQty,
-      x.penny,
-      x.availability,
-      x.trip,
-      x.at ? new Date(x.at).toISOString() : "",
-      x.source,
+      x.store, plainId(x.sku), x.name, x.brand, plainId(x.internet), x.upc, x.aisle, x.bay, x.evidence,
+      x.local == null ? "" : (x.local / 100).toFixed(2), x.base == null ? "" : (x.base / 100).toFixed(2), x.liveQty,
+      x.at ? new Date(x.at).toISOString() : "", x.source,
     ]),
   ];
   download(
@@ -135,10 +91,11 @@ export const script = (src) =>
     t.onerror = () => no(Error("Could not load scanner library"));
     document.head.append(t);
   });
-export function Photo({ r }) {
+const small = (src) => (/^\/img\/[^/]+\.jpg$/.test(src) ? src.replace("/img/", "/img/s/").replace(".jpg", ".webp") : src);
+export function Photo({ r, big = false }) {
   const [failed, fail] = useState("");
   return r.image && failed !== r.image ? (
-    <img className="photo" src={r.image} loading="lazy" alt="" onError={() => fail(r.image)} />
+    <img className="photo" src={big ? r.image : small(r.image)} loading={big ? "eager" : "lazy"} decoding="async" alt="" onError={() => fail(r.image)} />
   ) : (
     <span className="photo no" role="img" aria-label="No photo yet">
       <Box size={23} />
@@ -202,18 +159,6 @@ export function SelectStore({ stores, value, onChange, all = false }) {
         </option>
       ))}
     </select>
-  );
-}
-export function Metric({ title, value, detail, icon: I, color, onClick }) {
-  return (
-    <button className={"metric " + color} onClick={onClick}>
-      <div className="between">
-        <span>{title}</span>
-        <I />
-      </div>
-      <strong>{num(value)}</strong>
-      <small>{detail}</small>
-    </button>
   );
 }
 export function Scanner({ stores, initial, open, toast, add }) {
@@ -387,6 +332,7 @@ export function Scanner({ stores, initial, open, toast, add }) {
     </section>
   );
 }
+const QUICK = ["cent", "bought", "other", "miss"];
 export function Verify({ item, save, toast }) {
   const [type, set] = useState(""),
     [note, write] = useState(""),
@@ -451,15 +397,16 @@ export function Verify({ item, save, toast }) {
         Store #{plainId(item.store)} · {isLowes(item.sku) ? "Item" : "SKU"} {plainId(item.sku)}
       </strong>
       <p>{item.name}</p>
+      <div className="quick" role="group" aria-label="What happened?">
+        {[["cent", "Rang " + floorText(item.store)], ["bought", "Bought at " + floorText(item.store)], ["other", "Rang another price"], ["miss", "Could not find it"]].map(([k, t]) => (
+          <button type="button" key={k} className={type === k ? "primary" : "secondary"} aria-pressed={type === k} onClick={() => set(k)}>{t}</button>
+        ))}
+      </div>
       <label>
-        What happened?
-        <select required value={type} onChange={(e) => set(e.target.value)}>
-          <option value="" disabled>Choose the result</option>
-          {Object.keys(outcomes).map((k) => (
-            <option value={k} key={k}>
-              {outcomeText(k, item.store)}
-            </option>
-          ))}
+        Something else
+        <select value={QUICK.includes(type) ? "" : type} onChange={(e) => set(e.target.value)}>
+          <option value="">Choose</option>
+          {Object.keys(outcomes).filter((k) => !QUICK.includes(k)).map((k) => <option value={k} key={k}>{outcomeText(k, item.store)}</option>)}
         </select>
       </label>
       {type === "other" && (
@@ -483,7 +430,7 @@ export function Verify({ item, save, toast }) {
         />
       </label>
       <label>
-        Redacted receipt · JPEG or PNG, up to 8 MB
+        Receipt photo, optional
         <input
           type="file"
           accept="image/jpeg,image/png"
@@ -502,13 +449,11 @@ export function Verify({ item, save, toast }) {
         </button>
       )}
       {ocr && <textarea readOnly value={ocr} />}
-      <label className="row">
-        <input required type="checkbox" />I checked this exact item and store.
-        Any attached receipt is redacted.
-      </label>
-      <button disabled={busy} className="primary">
+      {image && <label className="row"><input required type="checkbox" />Personal details on this receipt are covered.</label>}
+      <small>Save only what you checked yourself, for this exact item and store.</small>
+      <button disabled={busy || !type} className="primary">
         <ClipboardCheck />
-        {busy ? "Working…" : "Save field check"}
+        {busy ? "Saving..." : "Save result"}
       </button>
     </form>
   );

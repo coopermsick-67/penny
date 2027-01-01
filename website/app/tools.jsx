@@ -1,49 +1,11 @@
 "use client";
-import { useState, useEffect, useRef } from "react";
-import {
-  Check,
-  CloudUpload,
-  Download,
-  ArrowUpDown,
-  MapPin,
-  MapPinned,
-  Navigation,
-  Bookmark,
-  Star,
-  FileDown,
-  Printer,
-  Upload,
-  ChevronDown,
-  Settings,
-  ScanLine,
-  Filter,
-  Search,
-  Info,
-  Boxes,
-  TrendingDown,
-  ShieldCheck,
-  Plus,
-  TriangleAlert,
-} from "lucide-react";
-import {
-  date,
-  ago,
-  num,
-  usd,
-  Photo,
-  loc,
-  place,
-  post,
-  script,
-  Empty,
-  Badge,
-  csv,
-  download,
-} from "./common";
-import { outcomes, miles, labels, kOf, DAY, VERSION } from "../lib/engine.mjs";
+import { useState, useRef } from "react";
+import { CloudUpload, Upload } from "lucide-react";
+import { date, ago, num, post, script } from "./common";
+
 import { readBatches } from "../lib/observations.mjs";
-import { directions } from "./geo";
-export function Bulk({ preset = "", reload, toast, stores }) {
+
+export function Bulk({ preset = "", reload, toast }) {
   const [text, edit] = useState(preset),
     [kind, set] = useState("auto"),
     [attest, check] = useState(false),
@@ -51,7 +13,6 @@ export function Bulk({ preset = "", reload, toast, stores }) {
     [busy, block] = useState(false),
     [filename, file] = useState(""),
     [error, fail] = useState("");
-  const key = useRef(0);
   async function submit() {
     block(true);
     fail("");
@@ -284,176 +245,5 @@ export function Activity({ j, resume }) {
         {j.info} Progress counts stores reviewed. It does not indicate that every product was checked or that any new retailer prices were retrieved.
       </p>
     </section>
-  );
-}
-export function Stats({ d, stores, prices }) {
-  const [dimension, set] = useState("store");
-  const groups = {},
-    total = {},
-    used = new Set();
-  const ratio = (n, t) =>
-    t
-      ? Math.round((100 * (n || 0)) / t) + "% (" + (n || 0) + "/" + t + ")"
-      : "None";
-  for (const r of [...d.visits].reverse()) {
-    const f = JSON.parse(r.forecast || "{}"),
-      p = r,
-      y = ["bought", "cent"].includes(r.outcome);
-    const k =
-      {
-        store: "#" + r.store,
-        brand: p.brand,
-        department: p.dept,
-        source: f.source,
-        version: r.legacy ? "Legacy" : f.version,
-        confidence:
-          f.penny == null
-            ? "Unscored"
-            : Math.floor(f.penny / 20) * 20 +
-              " to " +
-              Math.min(100, Math.floor(f.penny / 20) * 20 + 19),
-      }[dimension] || "Unknown";
-    const key = kOf(r) + "/" + f.version,
-      qualifies =
-        f.evidenceAt &&
-        f.age >= 0 &&
-        f.age <= 24 &&
-        !r.legacy &&
-        !f.prior &&
-        !used.has(key) &&
-        [2, 3, 4, 5, 6, 0].includes(f.label) &&
-        (y || r.outcome === "other");
-    if (qualifies) used.add(key);
-    for (const a of [total, (groups[k] ??= {})]) {
-      const add = (k, n = 1) => (a[k] = (a[k] || 0) + n);
-      add("checks");
-      if (y || r.outcome === "other") {
-        add("prices");
-        if (y) add("cent");
-      }
-      if (
-        [
-          "bought",
-          "cent",
-          "other",
-          "found",
-          "blocked",
-          "out",
-          "miss",
-          "removed",
-        ].includes(r.outcome)
-      ) {
-        add("visits");
-        if (["bought", "cent", "other", "found", "blocked"].includes(r.outcome))
-          add("found");
-      }
-      if (
-        !r.legacy &&
-        [
-          "bought",
-          "cent",
-          "other",
-          "found",
-          "blocked",
-          "out",
-          "miss",
-          "removed",
-        ].includes(r.outcome)
-      ) {
-        add("trips");
-        if (r.outcome === "bought") add("purchases");
-      }
-      if (qualifies) {
-        const positive = [2, 3, 4].includes(f.label);
-        if (positive) {
-          add("positive");
-          if (y) {
-            add("tp");
-            add("age", f.age);
-          } else add("fp");
-        }
-        if (!y) add("negative");
-      }
-    }
-  }
-  return (
-    <>
-      <section className="panel pad stack">
-        <h2>Field outcomes</h2>
-        <div className="fields">
-          {Object.entries({
-            "Penny precision": ratio(total.tp, total.positive),
-            "False-positive rate": ratio(total.fp, total.negative),
-            "Physical find rate": ratio(total.found, total.visits),
-            "Visits with a penny purchase": ratio(total.purchases, total.trips),
-            "Average lead age at success": total.tp
-              ? (total.age / total.tp).toFixed(1) + " h"
-              : "None",
-            "Documented one-cent checks": ratio(total.cent, total.prices),
-          }).map(([k, v]) => (
-            <div key={k}>
-              <small>{k}</small>
-              <strong>{v}</strong>
-            </div>
-          ))}
-        </div>
-        <p>
-          Precision requires a prior prediction and an exact price check within
-          24 hours. A miss affects the find rate only. The purchase measure uses
-          PennyScope visit logs. Legacy price checks describe a selected sample.
-        </p>
-      </section>
-      <section className="panel pad stack">
-        <div className="between">
-          <h2>Performance by group</h2>
-          <select
-            aria-label="Group by"
-            value={dimension}
-            onChange={(e) => set(e.target.value)}
-          >
-            {[
-              "store",
-              "brand",
-              "department",
-              "source",
-              "confidence",
-              "version",
-            ].map((v) => (
-              <option key={v}>{v}</option>
-            ))}
-          </select>
-        </div>
-        <div className="scroll">
-          <table>
-            <thead>
-              <tr>
-                <th>Group</th>
-                <th>Checks</th>
-                <th>Price precision</th>
-                <th>False positive</th>
-                <th>Found</th>
-                <th>Purchased</th>
-              </tr>
-            </thead>
-            <tbody>
-              {Object.entries(groups).map(([k, a]) => (
-                <tr key={k}>
-                  <td>{k}</td>
-                  <td>{a.checks}</td>
-                  <td>{ratio(a.tp, a.positive)}</td>
-                  <td>{ratio(a.fp, a.negative)}</td>
-                  <td>{ratio(a.found, a.visits)}</td>
-                  <td>{ratio(a.purchases, a.trips)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        <p>
-          Scoring v{VERSION} · Heuristic evidence rankings. A dash means no
-          eligible observations. No held-out PennyScope comparison is available yet.
-        </p>
-      </section>
-    </>
   );
 }

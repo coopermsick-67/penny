@@ -3,7 +3,7 @@ import { strict as assert } from "node:assert";
 import { existsSync } from "node:fs";
 import { connect } from "./sqlite.mjs";
 import { handle } from "../worker/api.mjs";
-import { buildDeals, pickDeals, pctOff, isPenny } from "../lib/deals.mjs";
+import { buildDeals, pickDeals, pctOff, isPenny, signalOf, signalRecord, signalPoints } from "../lib/deals.mjs";
 
 const DB = connect(), sql = DB.sqlite, files = new Map();
 const BUCKET = { put: async (k, v, o) => files.set(k, { body: v, httpMetadata: o.httpMetadata }), get: async (k) => files.get(k) ?? null };
@@ -156,4 +156,51 @@ console.log("ok radar; deals tests passed,", big.cards.length, "current cards");
 }
 console.log("ok Lowe's stores, $0.02 floor, chain filter and register check");
 
+
+// A missing clearance price counts the same whether or not the item can be ordered.
+const quiet = "1099000011", oven = "1099000012", twice = "1099000013", noted = "1099000014";
+saved = await post("import", { rows: [
+  at("3844", quiet, { name: "Quiet lamp", itemId: "399000011", price: 90, clearance: null, status: "CLEARANCE" }),
+  at("3844", oven, { name: "30 in. Double Wall Oven", itemId: "399000012", price: 4229, clearance: null, status: "CLEARANCE", penny: true }),
+  at("3844", noted, { name: "Electric Pressure Washer", itemId: "399000014", price: 400, clearance: null, status: "CLEARANCE", penny: true }),
+  ...["3844", "3812", "2323"].map((s) => at(s, twice, { name: "Rang twice", itemId: "399000013", price: 90, clearance: null, status: "CLEARANCE" })),
+] });
+assert.equal(saved.issues.length, 0, JSON.stringify(saved.issues)); built = await load();
+assert.equal(row(quiet, "3844").kind, "flag"); assert.ok(row(quiet, "3844").score >= 50 && row(quiet, "3844").score <= 90);
+assert.match(row(oven, "3844").aside, /appliance/); assert.equal(row(noted, "3844").aside ?? null, null, "a pressure washer is not an appliance");
+const prior = row(twice, "3844").score;
+await post("verify", { store: "3812", sku: twice, outcome: "other", price: 9000 }); built = await load();
+const once = row(twice, "3844"); assert.ok(once.score < prior && !once.aside, "one normal price elsewhere lowers it");
+await post("verify", { store: "2323", sku: twice, outcome: "other", price: 9000 }); built = await load();
+assert.match(row(twice, "3844").aside, /Rang normal at 2 stores/);
+console.log("ok signals, appliances and normal prices elsewhere");
+
+// What past checks teach the score. A few results barely move it, and never past 90.
+let serial = 0;
+const seen = (before, outcome, n) => Array.from({ length: n }, () => ({ store: "3844", sku: "x" + serial++, at: now, outcome, before }));
+const flagged = { status: "CLEARANCE", flag: 1, local: null }, off = { status: "CLEARANCE", flag: 0, local: null };
+assert.deepEqual([signalOf(flagged), signalOf(off), signalOf({ status: "ACTIVE", flag: 0, local: null })], ["flag", "quiet", "normal"]);
+const learned = signalRecord([...seen(off, "cent", 2), ...seen(flagged, "other", 2), ...seen(null, "cent", 3), ...seen(off, "miss", 4)]);
+assert.deepEqual([learned.by.quiet.wins, learned.by.flag.wins, learned.by.flag.tries, learned.unscanned], [2, 0, 2, 3]);
+const few = signalPoints(signalRecord([...seen(off, "cent", 2), ...seen(flagged, "other", 2)]), "quiet"), many = signalPoints(signalRecord([...seen(off, "cent", 30), ...seen(flagged, "other", 30)]), "quiet");
+assert.ok(few > 0 && many > few && few <= 15, few + " then " + many);
+console.log("ok learning from register results:", few, "points after 4,", many, "after 60");
+
+// A result kept on the phone is saved once, however often it is sent.
+const id = crypto.randomUUID(), late = { id, at: now - 3 * 3600000, store: "3844", sku: quiet, outcome: "cent" };
+await post("verify", late); await post("verify", late);
+assert.deepEqual({ ...sql.prepare("SELECT count(*) n, max(at) at FROM verifications WHERE id=?").get(id) }, { n: 1, at: late.at });
+await post("verify", { ...late, id: crypto.randomUUID(), at: now + 86400000 }, 400); await post("verify", { ...late, id: "x" }, 400);
+console.log("ok late results are saved once");
+
+// Backup and restore: what was lost comes back, what changed since stays.
+const dump = async (table) => { const rows = []; for (;;) { const r = await (await handle(new Request("https://local.invalid/api/export?table=" + table + "&offset=" + rows.length), { DB, BUCKET })).json(); rows.push(...r.rows); if (r.rows.length < 500) return rows; } };
+const checksKept = await dump("verifications"), productsKept = await dump("products");
+const allChecks = sql.prepare("SELECT * FROM verifications ORDER BY id").all();
+sql.exec("DELETE FROM verifications WHERE store='3844'"); sql.prepare("UPDATE products SET name='Newer name' WHERE sku=?").run(quiet);
+let back = 0; for (const [table, rows] of [["verifications", checksKept], ["products", productsKept]]) for (let i = 0; i < rows.length; i += 200) back += (await post("restore", { table, rows: rows.slice(i, i + 200) })).added;
+assert.ok(back > 0); assert.deepEqual(sql.prepare("SELECT * FROM verifications ORDER BY id").all(), allChecks);
+assert.equal(sql.prepare("SELECT name FROM products WHERE sku=?").get(quiet).name, "Newer name");
+await post("restore", { table: "sqlite_master", rows: [{}] }, 400); await post("restore", { table: "verifications", rows: [] }, 400);
+console.log("ok backup and restore:", back, "rows back");
 sql.close();

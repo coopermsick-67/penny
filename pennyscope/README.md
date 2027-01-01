@@ -31,7 +31,7 @@ Filter, **Save a phone copy** downloads one file. Send it to your phone and open
 ## Rules it follows
 
 - A percent off needs a regular and a clearance price from the same row, store and time.
-- A fingerprint means clearance status with no price. Only a register scan proves a penny, and only for that store.
+- A fingerprint means clearance status with no price, whether or not the item can be ordered. Only a register scan proves a penny, and only for that store.
 - The penny score ranks leads. It is not a chance. Accuracy stays "not measured" until 30 scored register checks.
 - Resale prices, profit, speed and the Monday Route are estimates and say so.
 

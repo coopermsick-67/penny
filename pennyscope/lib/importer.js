@@ -48,7 +48,7 @@ export function classify(raw, col, nowMs) {
   let signal;
   if (isFloor(store, now) || isFloor(store, was)) signal = "cent";
   else if (now != null) signal = isPair(was, now) ? "clearance" : was == null ? "price_gone" : "normal";
-  else if (status === "CLEARANCE") signal = isTrue(g("penny")) ? "fingerprint" : "price_gone";
+  else if (status === "CLEARANCE") signal = "fingerprint";
   else if (was != null) signal = "normal";
   else return { reject: "no price and no clearance status" };
 

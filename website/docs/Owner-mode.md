@@ -8,7 +8,11 @@ The default deployment reads your own dated scanner exports and field checks. No
 
 **Deals** opens first: one card per product, best store shown, other stores counted. Items seen in the last 7 days are listed. Older, missed and normal-priced items are set aside, never erased, and Filter can include them. **Stores** and **Trip** use the same list. **More** holds Update prices, Log a price, Barcode lookup, Saved items, Register checks, All saved prices, Recheck radar, Data and activity, and Settings. Every screen and item has its own address, so Back and links work.
 
-Clearance needs a regular and a clearance price from the same store record, at 50% off or more, rounded down. The penny score ranks leads from 0 to 90. Only a register check at that store gives 100. A normal ring gives 5. Profit is an estimate after a 13% fee. Sales you record are stored in the account, are part of the backup, and adjust estimates for similar items.
+Clearance needs a regular and a clearance price from the same store record, at 50% off or more, rounded down. The penny score ranks leads from 0 to 90. A clearance item with no price is a lead whether or not it could be ordered. Your own register checks move the score for similar items: a little after a few checks, more as you add them. Large appliances, and items that rang normal at two other stores, are set aside. Only a register check at that store gives 100. A normal ring gives 5. Profit is an estimate after a 13% fee. Sales you record are stored in the account, are part of the backup, and adjust estimates for similar items.
+
+**No signal.** The site keeps the last prices on the device and opens without a connection. A register result saved then is held on the device and sent once when the connection returns. Receipt photos need a connection. Settings can remove the copy.
+
+**Backup.** Settings saves one file with every table. Restore adds missing records and never replaces or deletes any. Receipt and product photos are not in the file.
 
 **Update prices** has the scan steps, the file import, and held prices. A price is held when the scanned listing number differs from the saved one. Compare both listings, then use or discard it. The Chrome scanner in `pennyscope/scan-connector` can send results straight to this site from a signed-in tab.
 
