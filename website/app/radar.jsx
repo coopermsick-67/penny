@@ -2,6 +2,7 @@
 import React, {useEffect,useRef,useState} from "react";
 import {RefreshCw,ChevronRight,Download,MapPin} from "lucide-react";
 import {labelDraft} from "../lib/label.mjs";
+import {isLowes,plainId,floorText} from "../lib/engine.mjs";
 import {post,ago,num,usd,date,download,place,script,Photo} from "./common";
 
 const kinds = {focus:"Priority rechecks",removed:"Price disappeared",fresh:"Observed in 24 hours",
@@ -19,7 +20,7 @@ function savePage(page) {
 
 export function Entry({data,chosen,done}){
   const [method,select]=useState("shelf"),[busy,lock]=useState(false),[error,fail]=useState("");
-  const formRef=useRef(null),[draft,setDraft]=useState("");
+  const formRef=useRef(null),[at,pick]=useState(chosen||data.area.first),lowes=isLowes(at),[draft,setDraft]=useState("");
   async function readLabel(file){
     if(!file||busy)return;
     let worker;
@@ -33,7 +34,7 @@ export function Entry({data,chosen,done}){
         langPath:path.slice(0,-1),workerBlobURL:false,cacheMethod:"none",
         errorHandler:()=>fail("Could not read the label. Enter it manually.")
       });
-      const result=labelDraft((await worker.recognize(file)).data.text);
+      const result=labelDraft((await worker.recognize(file)).data.text,lowes);
       if(!formRef.current)return;
       if(!result.sku&&!result.amount)throw Error("No unique SKU or price found. Enter both manually.");
       const fields=formRef.current.elements;
@@ -65,9 +66,9 @@ export function Entry({data,chosen,done}){
       {draft&&<p role="status">{draft}</p>}
     </div>}
     <div className="ps-form">
-      <label>Store<select required name="store" defaultValue={chosen||data.area.first}>
+      <label>Store<select required name="store" value={at} onChange={e=>pick(e.target.value)}>
         {data.places.map(s=><option key={s.store} value={s.store}>{place(s)}</option>)}</select></label>
-      <label>Store SKU<input required name="sku" inputMode="numeric" maxLength={12} placeholder="6 or 10 digits"/></label>
+      <label>{lowes?"Lowe's item number":"Store SKU"}<input required name="sku" inputMode="numeric" maxLength={12} placeholder={lowes?"Item # on the tag":"6 or 10 digits"}/></label>
       <label>Product name<input name="name" maxLength={180} placeholder="Required for new SKUs"/></label>
       <label>Price source<select name="method" value={method} disabled={busy} onChange={e=>{
         select(e.target.value);formRef.current.elements.namedItem("amount").value="";setDraft("");
@@ -89,15 +90,15 @@ export function Entry({data,chosen,done}){
 export function Panel({data,open,change,busy}){
   const {area,places,latest,coverage,totals,page,newItems}=data;
   const byId=new Map(places.map(s=>[s.store,s]));
-  const address=x=>byId.get(x.store)?.name+" #"+x.store;
+  const address=x=>byId.get(x.store)?.name+" #"+plainId(x.store);
   const archived=data.previousAttempt;
   const [term,type]=useState(page.term||"");
   const registered=coverage.exact.filter(x=>x.verified).length;
   const newest=places.reduce((a,b)=>Math.max(a,b.latest||0),0);
   return <>
     <div className="fields ps-metrics">
-      <div><small>One-cent prices · 24h</small><strong className={coverage.exact.length?"green":""}>{coverage.priced?num(coverage.exact.length):"None"}</strong></div>
-      <div><small>Register checks at 1¢ · 24h</small><strong>{num(registered)}</strong></div>
+      <div><small>Penny prices · 24h</small><strong className={coverage.exact.length?"green":""}>{coverage.priced?num(coverage.exact.length):"None"}</strong></div>
+      <div><small>Register penny checks · 24h</small><strong>{num(registered)}</strong></div>
       <div><small>Stores priced · 24h</small><strong>{coverage.stores} / {area.count}</strong></div>
       <div><small>Prices removed · 7d</small><strong>{num(totals.removed)}</strong></div>
     </div>
@@ -108,8 +109,8 @@ export function Panel({data,open,change,busy}){
       <small>{latest?"Last review "+ago(latest.at)+" · "+num(latest.reviewed)+" saved pairs across "+latest.withHistory+" of "+area.count+" stores":"No review recorded for this area"}</small>
     </div>
     {coverage.exact.map(x=><button key={x.store+x.sku} className="ps-hit left" onClick={()=>open(x.sku,x.store)}>
-      <strong className="green">$0.01 · {x.verified?"Register check":"Listed price · register unverified"}</strong>
-      <b>{x.name||x.sku}</b><small>{address(x)} · SKU {x.sku} · {ago(x.observed)} · Check remaining stock</small>
+      <strong className="green">{floorText(x.store)} · {x.verified?"Register check":"Listed price · register unverified"}</strong>
+      <b>{x.name||x.sku}</b><small>{address(x)} · SKU {plainId(x.sku)} · {ago(x.observed)} · Check remaining stock</small>
     </button>)}
     <div className="ps-group">
       <div className="between wrap"><h3>What to recheck</h3>
@@ -136,10 +137,10 @@ export function Panel({data,open,change,busy}){
         <Photo r={x}/><span className="ps-product">
           <small className="ps-type">{names[x.kind]}{x.kind==="removed"?" · was "+usd(x.previous):x.half?" · "+usd(x.local)+" · "+Math.floor(100*(x.base-x.local)/x.base)+"% off":""}
             <span className={x.fresh?"":"muted"}>{x.fresh?"Recent":"Historical"} · {ago(x.at)}</span></small>
-          <b>{x.name||"SKU "+x.sku}</b>
-          <small>{address(x)} · SKU {x.sku} · {stock(x)}</small>
+          <b>{x.name||"SKU "+plainId(x.sku)}</b>
+          <small>{address(x)} · SKU {plainId(x.sku)} · {stock(x)}</small>
           {(x.peers>0||x.nearbyCents>0)&&<small>
-            {x.nearbyCents>0?"$0.01 at #"+x.sample+" in the last day. ":""}
+            {x.nearbyCents>0?floorText(x.sample)+" at #"+plainId(x.sample)+" in the last day. ":""}
             {x.peers>0?num(x.peers)+" other "+(x.peers===1?"store":"stores")+" flagged or lost a price this week.":""}
           </small>}
         </span>

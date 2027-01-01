@@ -1,19 +1,21 @@
 {
   "manifest_version": 3,
   "name": "PennyScope Scan",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "minimum_chrome_version": "116",
-  "description": "Built-in scan connector for PennyScope, one software: deep Home Depot penny and verified 50%+ clearance scan across 18 stores in your signed-in browser. Download the CSV and import it in PennyScope Scan center, where rows auto-classify.",
+  "description": "Scans Home Depot and Lowe's clearance prices in your own browser and sends them to PennyScope.",
   "permissions": [
     "notifications",
     "storage",
     "unlimitedStorage",
     "tabs",
     "scripting",
-    "downloads"
+    "downloads",
+    "alarms"
   ],
   "host_permissions": [
     "https://www.homedepot.com/*",
+    "https://www.lowes.com/*",
     "https://mac-penny-intelligence-v8.coopdogg67.chatgpt.site/*"
   ],
   "background": {

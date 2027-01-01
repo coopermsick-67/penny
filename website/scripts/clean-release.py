@@ -50,7 +50,10 @@ for name in names:
         data=data.decode().replace("const baseline=await review();","await post('settings',area);\nconst baseline=await review();")
     save(name,data)
     if path.stat().st_mode & 0o111: (dst/name).chmod(0o755)
-save("data/patch.mjs","export const PATCH = 1;\nexport default { checks: [], photos: [] };\n")
+# The Lowe's stores are public directory data. The owner's checks and photos stay out.
+patch=Path("data/patch.mjs").read_text()
+stores=patch[patch.index('"stores":')+9:patch.index('"checks":')].strip().rstrip(",")
+save("data/patch.mjs","export const PATCH = 1;\nexport default { stores: "+stores+", checks: [], photos: [] };\n")
 save("data/refresh-guide.mjs",'export default "No scheduled task is included.";\n')
 save(".openai/hosting.json",json.dumps({"d1":"DB","r2":"BUCKET"})+"\n")
 pages=json.loads(Path("data/seed.mjs").read_text().split("default ",1)[1].rstrip(";\n"))

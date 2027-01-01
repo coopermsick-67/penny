@@ -17,6 +17,15 @@ import {
   VERSION,
   outcomes,
   truth,
+  storeOK,
+  internetOK,
+  isLowes,
+  floorOf,
+  isFloor,
+  floorText,
+  skuFor,
+  linkOf,
+  FLOOR_SQL,
 } from "../lib/engine.mjs";
 export const q = (db, sql, ...args) => db.prepare(sql).bind(...args);
 export const all = async (db, sql, ...args) =>
@@ -113,6 +122,7 @@ export async function bootstrap(db, write) {
 }
 // Recovered register prices and photo locations. Runs once per patch version and
 // only fills gaps, so nothing the owner recorded is replaced.
+const productPhoto = (u) => (/^https:\/\/(images\.thdstatic\.com|mobileimages\.lowes\.com)\/[\w\/.%~-]+(\?[\w=&.%-]*)?$/.test(u ?? "") && u.length < 400 ? u : null);
 async function applyPatch(db) {
   const done = await one(db, "SELECT value FROM preferences WHERE key='patch'");
   if (Number(done?.value || 0) >= PATCH) return;
@@ -120,6 +130,10 @@ async function applyPatch(db) {
   for (let i = 0; i < patch.photos.length; i += 200)
     ops.push(q(db, `UPDATE products SET image=(SELECT json_extract(value,'$[1]') FROM json_each(?1) WHERE json_extract(value,'$[0]')=products.sku)
       WHERE sku IN (SELECT json_extract(value,'$[0]') FROM json_each(?1)) AND (image IS NULL OR image='/photos/'||sku||'.jpg')`, JSON.stringify(patch.photos.slice(i, i + 200))));
+  ops.push(q(db, `INSERT OR IGNORE INTO stores(store,name,address,city,state,zip,lat,lon,hours,link,source)
+    SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]'),json_extract(value,'$[2]'),json_extract(value,'$[3]'),json_extract(value,'$[4]'),json_extract(value,'$[5]'),
+      json_extract(value,'$[6]'),json_extract(value,'$[7]'),NULL,'https://www.lowes.com/store/'||json_extract(value,'$[4]')||'-'||replace(json_extract(value,'$[3]'),' ','-')||'/'||substr(json_extract(value,'$[0]'),2),
+      'Lowe''s store pages, January 2027' FROM json_each(?)`, JSON.stringify(patch.stores)));
   for (const c of patch.checks) {
     if (c.price != null)
       ops.push(q(db, "UPDATE verifications SET price=? WHERE store=? AND sku=? AND day=? AND outcome='other' AND price IS NULL", c.price, c.store, c.sku, c.day));
@@ -146,7 +160,8 @@ export async function config(db) {
     ...prefs,
   };
 }
-export async function locate(db, zipcode, radius, coords) {
+// Background jobs only know Home Depot, so Lowe's stores are opt-in.
+export async function locate(db, zipcode, radius, coords, all_ = false) {
   const hit = Object.hasOwn(zipdb, zipcode) ? zipdb[zipcode] : null;
   if (!/^\d{5}$/.test(zipcode) || !hit)
     throw Error(
@@ -173,7 +188,7 @@ export async function locate(db, zipcode, radius, coords) {
   const list = nearby(
     await all(
       db,
-      "SELECT * FROM stores WHERE lat between ? and ?",
+      "SELECT * FROM stores WHERE lat between ? and ?" + (all_ ? "" : " AND store NOT GLOB 'L*'"),
       center.lat - radius / 68,
       center.lat + radius / 68,
     ),
@@ -198,7 +213,7 @@ export async function recentPrices(db, stores, now) {
     WHERE a.store IN (SELECT value FROM json_each(?)) AND a.at BETWEEN ? AND ?
       AND a.local>0 AND a.issue IS NULL AND (c.at IS NULL OR c.at<a.at)
     UNION
-    SELECT c.store,c.sku,CASE WHEN c.outcome IN ('bought','cent') THEN 1 ELSE c.price END cents,c.at observed,1 verified FROM checks c
+    SELECT c.store,c.sku,CASE WHEN c.outcome IN ('bought','cent') THEN ${FLOOR_SQL("c.store")} ELSE c.price END cents,c.at observed,1 verified FROM checks c
     LEFT JOIN store_products a ON a.store=c.store AND a.sku=c.sku
     WHERE c.rn=1 AND c.outcome IN ('cent','bought','other')
       AND (c.outcome!='other' OR c.price>1)
@@ -212,6 +227,7 @@ export async function snapshot(db, args) {
       args.zip || settings.zip,
       Number(args.radius || settings.radius),
       args.coords,
+      true,
     ),
     stores = JSON.stringify(g.stores.map((s) => s.store));
   const now = Date.now();
@@ -291,7 +307,7 @@ export async function pairs(db, args) {
   const limit = 1500,
     after = clean(args.after, 32);
   const scope = args.stores || [];
-  notEmpty(Array.isArray(scope) && scope.length <= 500 && scope.every(s => typeof s === "string" && /^\d{4}$/.test(s)), "Select up to 500 valid stores");
+  notEmpty(Array.isArray(scope) && scope.length <= 500 && scope.every(s => typeof s === "string" && storeOK(s)), "Select up to 500 valid stores");
   const stores = JSON.stringify([...new Set(scope)]);
   const rows = await all(
     db,
@@ -417,7 +433,7 @@ export async function ingest(
           v,
         ]),
       );
-      const sku = clean(x.sku ?? x.storesku ?? "").replace(/^(\d{4})-(\d{3})-(\d{3})$/, "$1$2$3");
+      const sku = skuFor(x.store ?? x.storenumber, x.sku ?? x.storesku ?? "");
       const barcode = clean(x.upc ?? x.gtin),
         url = clean(x.url ?? x.link, 450),
         internet = clean(
@@ -427,8 +443,10 @@ export async function ingest(
       if (barcode && !gtin(barcode)) throw Error("Invalid UPC checksum");
       if (url && (!listing(url) || listing(url) !== internet))
         throw Error("Listing URL or Internet number mismatch");
-      if (internet && !/^\d{9}$/.test(internet))
+      if (internet && !internetOK(internet))
         throw Error("Invalid Internet number");
+      if (internet && sku && isLowes(internet) !== isLowes(sku))
+        throw Error("The SKU and listing are from different stores");
       const parsed = sku
         ? typed(sku, "sku")
         : x.raw
@@ -462,7 +480,8 @@ export async function ingest(
         model: model || null,
         upc: barcode || null,
         internet: internet || null,
-        link: internet ? "https://www.homedepot.com/p/" + internet : null,
+        link: internet ? (isLowes(internet) && url) || linkOf(internet) : null,
+        image: productPhoto(x.photourl),
         source: clean(x.source, 200) || "Owner import",
         valid: +!!(x.name && internet),
         online: null,
@@ -504,7 +523,12 @@ export async function ingest(
         if (channel === "web") throw Error("Store data blocked on web channel");
         // Only an explicitly returned one-cent amount can qualify. The
         // scanner never attests to a register check, even with an exact match.
-        if (internet && ((channel === "cloud" && x.source === "PennyScope store lookup") || (channel === "scanner" && x.source === "homedepot_graphql_mediaPriceInventory")) &&
+        // Lowe's shows its final price as $0.02, and almost never online.
+        if (internet && channel === "scanner" && x.source === "lowes_page" && isLowes(event.store) && isFloor(event.store, event.local)) {
+          event.trust = "scanner";
+          event.note = "Two cents listed by PennyScope. Register unverified.";
+        }
+        if (internet && !isLowes(event.store) && ((channel === "cloud" && x.source === "PennyScope store lookup") || (channel === "scanner" && x.source === "homedepot_graphql_mediaPriceInventory")) &&
             !/INACTIVE|RECALLED|DELETED|BLOCKED|DISCONTINUED|REVIEW/.test(event.status) &&
             (event.local === 1 || (event.base === 1 && event.local == null && x.price != null && !x.regularprice && !x.onlineprice))) {
           event.local = 1;
@@ -622,7 +646,7 @@ export async function ingest(
     for (const line of events) {
       const raw = rows[line - 1], row = Object.fromEntries(HELD_FIELDS.filter((k) => raw[k] != null && raw[k] !== "").map((k) => [k, raw[k]]));
       const code = clean(row.itemId ?? raw.internet);
-      if (["scanner", "import"].includes(channel) && known.some((k) => k.sku === sku) && /^\d{9}$/.test(code))
+      if (["scanner", "import"].includes(channel) && known.some((k) => k.sku === sku) && internetOK(code))
         held.push({ id: "held-" + (await digest(JSON.stringify(row))), sku, kind: "held", code, at, source: clean(raw.source, 200), payload: JSON.stringify({ channel, row: { ...row, itemId: code } }) });
     }
     for (const line of lineBySku.get(sku) || [])
@@ -669,6 +693,7 @@ export async function ingest(
       "upc",
       "internet",
       "link",
+      "image",
     ];
     for (let j = 0; j < data.length; j += 50)
       statements.push(
@@ -767,7 +792,7 @@ export async function ingest(
           sku: next.sku,
           message:
             next.issue ||
-            (next.local === 1 ? "One cent reported · check in store" : next.flag
+            (isFloor(next.store, next.local) ? floorText(next.store) + " reported · check in store" : next.flag
               ? "New flag"
               : next.local == null
                 ? "Local price removed"
@@ -794,13 +819,13 @@ export async function ingest(
     add(
       "penny_signals",
       events
-        .filter((e) => e.flag || e.local === 1)
+        .filter((e) => e.flag || isFloor(e.store, e.local))
         .map(({ id, store, sku, at, local, source }) => ({
           id,
           store,
           sku,
           at,
-          kind: local === 1 ? "price" : "flag",
+          kind: isFloor(store, local) ? "price" : "flag",
           source,
         })),
     );
@@ -900,7 +925,7 @@ export async function ingest(
 export async function record(db, x) {
   const { store, sku, outcome } = x;
   notEmpty(
-    Object.hasOwn(outcomes, outcome) && idOK(sku) && /^\d{4}$/.test(store),
+    Object.hasOwn(outcomes, outcome) && idOK(sku) && storeOK(store) && isLowes(sku) === isLowes(store),
     "Invalid field check",
   );
   notEmpty(
@@ -913,14 +938,14 @@ export async function record(db, x) {
     "Choose an existing SKU and store",
   );
   const price = ["cent", "bought"].includes(outcome)
-    ? 1
+    ? floorOf(store)
     : outcome === "other"
       ? x.price
       : null;
   if (outcome === "other")
     notEmpty(
-      Number.isSafeInteger(price) && price > 1 && price < 1e9,
-      "Enter actual price above one cent",
+      Number.isSafeInteger(price) && price > floorOf(store) && price < 1e9,
+      "Enter the actual price above " + floorText(store),
     );
   if (outcome === "receipt") notEmpty(x.file, "Attach a receipt");
   const file = x.file
@@ -989,7 +1014,7 @@ export async function record(db, x) {
     ]),
   ];
   if (outcome==="cent" || outcome==="bought")
-    ops.push(put(db,"notifications",[{ id:"checked-"+store+"-"+sku+"-"+at,store,sku,at,message:"Register check · $0.01" }]));
+    ops.push(put(db,"notifications",[{ id:"checked-"+store+"-"+sku+"-"+at,store,sku,at,message:"Register check · "+floorText(store) }]));
   if (!p)
     ops.push(
       put(db, "store_products", [
@@ -1013,23 +1038,25 @@ export async function record(db, x) {
 // A flag can prioritize a check but never supplies the missing local price.
 export async function scanList(db, { stores }) {
   notEmpty(Array.isArray(stores) && stores.length && stores.length <= 2033 &&
-    stores.every(s => typeof s === "string" && /^\d{4}$/.test(s)), "Choose stores");
+    stores.every(s => typeof s === "string" && storeOK(s)), "Choose stores");
   const ids = [...new Set(stores)], scope = JSON.stringify(ids);
   const found = await one(db, "SELECT count(*) n FROM stores WHERE store IN (SELECT value FROM json_each(?))", scope);
   notEmpty(found.n === ids.length, "Unknown store");
+  const lowes = isLowes(ids[0]);
+  notEmpty(ids.every((s) => isLowes(s) === lowes), "Choose stores from one chain");
   const now = Date.now();
   const priceCounts = {};
   for (const row of await recentPrices(db, ids, now)) priceCounts[row.sku] = (priceCounts[row.sku] || 0) + 1;
   const rows = await all(db, `
     WITH observations AS (
       SELECT sku,
-        max(CASE WHEN local=1 THEN 3 WHEN flag=1 THEN 2
+        max(CASE WHEN local>0 AND local<=${FLOOR_SQL("store")} THEN 3 WHEN flag=1 THEN 2
           WHEN local>0 AND local*4<=base THEN 1 ELSE 0 END) urgency
       FROM store_products WHERE store IN (SELECT value FROM json_each(?))
         AND at BETWEEN ? AND ? GROUP BY sku
     )
     SELECT p.sku
-    FROM products p LEFT JOIN observations o USING(sku)
+    FROM products p LEFT JOIN observations o USING(sku) WHERE p.sku ${lowes ? "" : "NOT"} GLOB 'L*'
     ORDER BY coalesce(o.urgency,0) DESC,p.priority DESC,p.valid DESC,p.sku
     LIMIT 100001`, scope, now-7*DAY, now);
   notEmpty(rows.length <= 100000, "Catalog exceeds export limit");

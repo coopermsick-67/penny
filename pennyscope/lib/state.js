@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { STORES, STORE, milesBetween } from "./stores.js";
+import { STORES, STORE, floorOf, milesBetween } from "./stores.js";
 import { ageDays, archiveReasons, bandOf, bandsOf, calibration, CLEARANCE_BANDS, isPennySignal, locationOf, pctOff, pennyScore, registerOutcome } from "./rules.js";
 import { learnFromSales, resaleEstimate } from "./resale.js";
 import { ITEMID_MAP } from "../scan-connector/catalog.js";
@@ -38,8 +38,8 @@ export function buildState(db, nowMs = Date.now()) {
     return { ...i, source: plain(i.source), band, bands: bandsOf(i), score, why, loc: loc.text, locExact: loc.exact, age: age == null ? null : Math.floor(age),
       pct: i.verified ? pctOff(i.was, i.now) : null, archive: penny ? archiveReasons(i, score, nowMs) : [],
       fresh: age != null && age <= 7,
-      // A penny's buy price is 1 cent only if the register agrees, so the estimate says "if it rings $0.01".
-      resale: band === "penny" && r.signal !== "elsewhere" ? resaleEstimate({ sku: r.sku, name: p.name, retail: r.was, buy: 1 }, learned, month)
+      // A penny's buy price is 1 cent (2 at Lowe's) only if the register agrees, so the estimate says so.
+      resale: band === "penny" && r.signal !== "elsewhere" ? resaleEstimate({ sku: r.sku, name: p.name, retail: r.was, buy: floorOf(r.store) }, learned, month)
         : i.verified ? resaleEstimate({ sku: r.sku, name: p.name, retail: r.was, buy: r.now }, learned, month) : null };
   });
 

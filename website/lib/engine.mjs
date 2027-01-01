@@ -30,7 +30,28 @@ export const clean = (s, n = 220) =>
     .trim()
     .replace(/[\x00-\x1F]/g, " ")
     .slice(0, n);
-export const idOK = (s) => /^(\d{6}|\d{10})$/.test(s);
+// Lowe's stores and item numbers carry an L, so they can never mix with Home Depot's.
+export const idOK = (s) => /^(\d{6}|\d{10}|L\d{3,8})$/.test(s);
+export const storeOK = (s) => /^(\d{4}|L\d{4})$/.test(s);
+export const internetOK = (s) => /^(\d{9}|L\d{3,12})$/.test(s);
+export const isLowes = (s) => /^L/.test(s ?? "");
+export const plainId = (s) => String(s ?? "").replace(/^L(?=\d)/, "");
+/** Lowest clearance price each chain usually reaches: $0.01 at Home Depot, $0.02 at Lowe's. */
+export const floorOf = (store) => (isLowes(store) ? 2 : 1);
+export const isFloor = (store, c) => c > 0 && c <= floorOf(store);
+export const floorText = (store) => (isLowes(store) ? "$0.02" : "$0.01");
+export const outcomeText = (k, store) => String(outcomes[k] ?? k).replace("$0.01", floorText(store));
+export const FLOOR_SQL = (col) => `(CASE WHEN ${col} GLOB 'L*' THEN 2 ELSE 1 END)`;
+/** What a person typed, as the number used at that store. */
+export function skuFor(store, v) {
+  const s = clean(v).toUpperCase().replace(/^(\d{4})-(\d{3})-(\d{3})$/, "$1$2$3");
+  return isLowes(store) && /^#?\d+$/.test(s) ? "L" + s.replace(/^#?0*/, "") : s;
+}
+export const storeId = (v) => {
+  const s = clean(v).toUpperCase().replace(/^#/, "");
+  return isLowes(s) ? "L" + s.slice(1).padStart(4, "0") : s.padStart(4, "0");
+};
+export const linkOf = (id) => (isLowes(id) ? "https://www.lowes.com/pd/item/" + plainId(id) : "https://www.homedepot.com/p/" + id);
 export function gtin(s) {
   s = clean(s).replace(/[ -]/g, "");
   return /^(\d{8}|\d{12,14})$/.test(s) &&
@@ -44,6 +65,10 @@ export function gtin(s) {
 export function listing(v) {
   try {
     let u = new URL(v);
+    if (u.protocol === "https:" && /^(www\.)?lowes\.com$/.test(u.hostname) && /^\/pd\//.test(u.pathname)) {
+      const id = u.pathname.match(/\/(\d{3,12})\/?$/)?.[1];
+      return id ? "L" + id : "";
+    }
     if (
       u.protocol === "https:" &&
       /^(www\.)?homedepot\.com$/.test(u.hostname) &&
@@ -111,10 +136,10 @@ export function cents(v) {
 export const truth = (v) =>
   ["true", "yes", "1"].includes(clean(v).toLowerCase());
 export function normalize(x, now = Date.now(), allowed = false) {
-  const sku = clean(x.sku),
-    store = clean(x.store).replace(/^#/, "").padStart(4, "0"),
+  const store = storeId(x.store),
+    sku = skuFor(store, x.sku),
     at = Date.parse(x.observedAt);
-  if (!idOK(sku) || !/^\d{4}$/.test(store) || store === "0000")
+  if (!idOK(sku) || !storeOK(store) || /^L?0000$/.test(store) || isLowes(sku) !== isLowes(store))
     throw Error("Invalid SKU or store");
   if (
     !Number.isFinite(at) ||
@@ -145,11 +170,11 @@ export function normalize(x, now = Date.now(), allowed = false) {
   }
   const anchored =
     x.stockSource === "pickup_anchor" &&
-    clean(x.stockLocationId).padStart(4, "0") === store;
+    storeId(x.stockLocationId) === store;
   const explicit =
     allowed &&
     x.stockSource === "store" &&
-    clean(x.stockLocationId).padStart(4, "0") === store;
+    storeId(x.stockLocationId) === store;
   const raw = x.stockQty ?? x.pickupQty;
   let qty =
     (anchored || explicit) && /^\d{1,5}$/.test(raw ?? "") ? Number(raw) : null;
@@ -166,7 +191,7 @@ export function normalize(x, now = Date.now(), allowed = false) {
   let trust = allowed ? "local" : "import";
   if (/INACTIVE|RECALLED|DELETED|BLOCKED|DISCONTINUED/.test(status))
     trust = "review";
-  if (local === 1 && !allowed) trust = "review";
+  if (isFloor(store, local) && !allowed) trust = "review";
   return {
     sku,
     store,
@@ -214,20 +239,20 @@ export function reducePair(events) {
   }
   let issue = a.trust === "review" ? "Review source or inactive listing" : null;
   if (
-    (a.flag && a.local != null && a.local !== 1) ||
+    (a.flag && a.local != null && !isFloor(a.store, a.local)) ||
     rows.some(
       (x) =>
         x.at === a.at &&
         x.local != null &&
-        (a.local !== x.local || (x.flag && x.local !== 1)),
+        (a.local !== x.local || (x.flag && !isFloor(x.store, x.local))),
     ) ||
     new Set(latest.values()).size > 1
   )
     issue = "Conflicting local amounts or flag";
   if (
-    a.local > 1 &&
+    a.local > floorOf(a.store) &&
     rows.some(
-      (x) => x.at < a.at && a.at - x.at <= 2 * DAY && (x.flag || x.local === 1),
+      (x) => x.at < a.at && a.at - x.at <= 2 * DAY && (x.flag || isFloor(x.store, x.local)),
     )
   )
     issue = "Later price contradicts prior lead";
@@ -305,7 +330,7 @@ export function score(row, ctx = {}, now = Date.now()) {
   if (cent) {
     label = 1;
     p = 98;
-    why.push("Exact store and SKU checked at one cent within 24 hours");
+    why.push("Exact store and SKU checked at " + floorText(row.store) + " within 24 hours");
   } else if (
     conflict ||
     row.issue ||
@@ -317,10 +342,10 @@ export function score(row, ctx = {}, now = Date.now()) {
         ? "A field check disputed this product or price"
         : row.issue || "Local price evidence over 24 hours old",
     );
-  } else if (recent && local === 1) {
+  } else if (recent && isFloor(row.store, local)) {
     label = 2;
     p = 88;
-    why.push(row.note?.includes("One cent listed by Penny") ? "The scanner returned $0.01 for this store and SKU. Check at the register." : "An authorized local source reported $0.01");
+    why.push(/^(One cent|Two cents) listed by Penny/.test(row.note || "") ? "The scanner returned " + floorText(row.store) + " for this store and SKU. Check at the register." : "An authorized local source reported " + floorText(row.store));
   } else if (recent && row.flag && row.local == null) {
     label = 3;
     p = 36;
@@ -374,7 +399,7 @@ export function score(row, ctx = {}, now = Date.now()) {
   }
   if (cent && row.issue)
     why.push("Latest field check supersedes conflicting feed data");
-  if (!cent) why.push("No newer one-cent register check");
+  if (!cent) why.push("No newer " + floorText(row.store) + " register check");
   if (local == null) why.push("Current store amount unknown");
   if (row.online != null) why.push("Online amount excluded from local price");
   if (liveQty != null && liveQty > 0) {
@@ -470,7 +495,7 @@ export function summarize(products, visits, stores, now = Date.now()) {
   }
   let counts = {};
   for (const r of products)
-    if ((r.flag || r.local === 1) && r.at >= now - DAY && r.aisle && !r.issue)
+    if ((r.flag || isFloor(r.store, r.local)) && r.at >= now - DAY && r.aisle && !r.issue)
       counts[r.store] = (counts[r.store] || 0) + 1;
   return products.map((r) => {
     let key = kOf(r),

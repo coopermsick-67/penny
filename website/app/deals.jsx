@@ -31,7 +31,7 @@ import {
   SelectStore,
   csv,
 } from "./common";
-import { labels, outcomes, kOf, DAY } from "../lib/engine.mjs";
+import { labels, outcomeText, plainId, kOf, DAY } from "../lib/engine.mjs";
 export function Checks({ visits, open }) {
   return visits.length ? (
     <>
@@ -39,7 +39,7 @@ export function Checks({ visits, open }) {
         <div key={c.id} className="line wrap">
           <button className="grow left" onClick={() => open(c.sku, c.store)}>
             <b>
-              {c.sku} · #{c.store}
+              {plainId(c.sku)} · #{plainId(c.store)}
             </b>
             <small>
               {c.legacy ? (c.day || "Undated") + " · Imported" : date(c.at)}
@@ -47,8 +47,8 @@ export function Checks({ visits, open }) {
           </button>
           <div>
             <strong>
-              {outcomes[c.outcome]}
-              {c.price > 1 ? " · " + usd(c.price) : ""}
+              {outcomeText(c.outcome, c.store)}
+              {c.price > 2 ? " · " + usd(c.price) : ""}
             </strong>
             {c.note && (
               <details>
@@ -359,7 +359,7 @@ export function Board({
                   <Photo r={r} />
                   <button className="left">
                     <b>{r.name || "Catalog identifier"}</b>
-                    <small>SKU {r.sku}</small>
+                    <small>SKU {plainId(r.sku)}</small>
                   </button>
                 </div>
                 <div className="storecell">

@@ -33,7 +33,7 @@ assert(scan.latest.issues.some(x=>x.includes('HTTP 206')&&x.includes("Incomplete
 const current=()=>one(db,'SELECT * FROM store_products WHERE sku=? AND store=?',item.sku,item.store);
 assert.equal(score(await current()).label,2);
 assert.equal(score(await current(),{},clock+25*3600000).label,7);
-const alerts=()=>sql.prepare("SELECT COUNT(*) n FROM notifications WHERE sku=? AND message LIKE 'One cent reported%'").get(item.sku).n;
+const alerts=()=>sql.prepare("SELECT COUNT(*) n FROM notifications WHERE sku=? AND message LIKE '$0.01 reported%'").get(item.sku).n;
 assert.equal(alerts(),1);
 assert((await cloudScan(db,env)).cooldown);
 const reset=()=>sql.exec("DELETE FROM preferences WHERE key IN ('cloudLookupLock','cloudReport')");

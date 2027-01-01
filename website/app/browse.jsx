@@ -2,19 +2,23 @@
 import { useMemo } from "react";
 import { Bookmark, ChevronRight, SlidersHorizontal, Search } from "lucide-react";
 import { Photo, Empty, ago, num, usd } from "./common";
-import { isPenny, pickDeals, placeText, SORTS } from "../lib/deals.mjs";
+import { inStore, isPenny, pickDeals, placeText, SORTS } from "../lib/deals.mjs";
+import { floorText, isLowes, plainId } from "../lib/engine.mjs";
 
 export const startFilters = { store: "", q: "", band: "all", sort: "profit", pct: 0, profit: 0, aside: false, aisle: false, under1: false, register: false, small: false, limit: 30 };
 const day = (t) => (t ? new Date(t).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "America/New_York" }) : "earlier");
 
+export const skuText = (sku) => (isLowes(sku) ? "Lowe's item " : "SKU ") + plainId(sku);
+/** Lowe's prices come from its website, and a shelf tag can be lower. */
+export const whereText = (r) => (r.source === "lowes_page" && !r.aisle ? "Online price" : placeText(r)) + " · " + (r.qty == null ? "Stock unknown" : r.qty + " in stock");
 export function badges(r) {
   if (r.kind === "rang_normal") return [["RANG NORMAL", "plain"]];
-  if (isPenny(r)) return [["PENNY $0.01", "penny"], [{ confirmed: "CONFIRMED", cent: "LISTED", flag: "NOT CONFIRMED", removed: "PRICE GONE" }[r.kind], r.kind === "confirmed" ? "sure" : "plain"]];
-  return r.kind === "clearance" ? [["CLEARANCE", "plain"], [r.pct + "% OFF", "off"]] : [];
+  if (isPenny(r)) return [[isLowes(r.store) ? "2 CENTS $0.02" : "PENNY $0.01", "penny"], [{ confirmed: "CONFIRMED", cent: "LISTED", flag: "NOT CONFIRMED", removed: "PRICE GONE" }[r.kind], r.kind === "confirmed" ? "sure" : "plain"]];
+  return r.kind === "clearance" ? [[r.markdown ? "PRICE CUT" : "CLEARANCE", "plain"], [r.pct + "% OFF", "off"]] : [];
 }
 export function priceText(r, retail) {
-  if (r.kind === "confirmed") return "Rang $0.01 on " + day(r.at);
-  if (r.kind === "cent") return "$0.01 listed, scan to confirm";
+  if (r.kind === "confirmed") return "Rang " + floorText(r.store) + " on " + day(r.at);
+  if (r.kind === "cent") return floorText(r.store) + " listed, scan to confirm";
   if (r.kind === "rang_normal") return r.now ? "Rang " + usd(r.now) + " on " + day(r.at) : "Rang a normal price on " + day(r.at);
   if (r.kind === "clearance") return usd(r.now) + ", was " + usd(r.was);
   const was = r.was ?? retail;
@@ -22,7 +26,7 @@ export function priceText(r, retail) {
   return r.now ? usd(r.now) : was ? "Regular price " + usd(was) : "No price saved";
 }
 export const dollars = (c) => (c < 0 ? "-$" : "$") + Math.round(Math.abs(c) / 100).toLocaleString("en-US");
-export const profitText = (r) => (!r.resale ? null : r.resale.profit > 0 ? "+" + dollars(r.resale.profit) + (r.kind === "flag" || r.kind === "removed" || r.kind === "cent" ? " if $0.01" : " est.") : "No profit est.");
+export const profitText = (r) => (!r.resale ? null : r.resale.profit > 0 ? "+" + dollars(r.resale.profit) + (r.kind === "flag" || r.kind === "removed" || r.kind === "cent" ? " if " + floorText(r.store) : " est.") : "No profit est.");
 
 export function DealCard({ item, best: r, rows, storeName, open }) {
   const more = new Set(rows.map((x) => x.store)).size - 1, profit = profitText(r);
@@ -30,10 +34,10 @@ export function DealCard({ item, best: r, rows, storeName, open }) {
     <button className="dc" onClick={() => open(item.sku, r.store)}>
       <Photo r={item} />
       <span className="dc-main">
-        <b className="dc-name">{item.name || "SKU " + item.sku}</b>
+        <b className="dc-name">{item.name || skuText(item.sku)}</b>
         <span className="dc-badges">{badges(r).map(([t, c]) => <i key={t} className={"tag " + c}>{t}</i>)}</span>
         <span className="dc-price"><strong>{priceText(r, item.retail)}</strong></span>
-        <small>{placeText(r)} · {r.qty == null ? "Stock unknown" : r.qty + " in stock"}</small>
+        <small>{whereText(r)}</small>
       </span>
       <span className="dc-foot">
         <span>{storeName(r.store)}{more > 0 ? " and " + more + " more" : ""} · {r.aside && r.aside !== "Rang normal" ? r.aside + " · " : ""}{ago(r.at)}</span>
@@ -55,7 +59,8 @@ export function Browse({ built, stores, f, set, open, go, held, catalog }) {
       <div className="find">
         <select aria-label="Store" value={f.store} onChange={(e) => change({ store: e.target.value })}>
           <option value="">All {stores.length} stores</option>
-          {stores.map((s) => <option key={s.store} value={s.store}>{s.name}, {s.mi.toFixed(1)} mi</option>)}
+          {[["homedepot", "Home Depot"], ["lowes", "Lowe's"]].map(([k, t]) => { const list = stores.filter((s) => inStore(k, s.store)); return list.length > 0 && (
+            <optgroup key={k} label={t}><option value={k}>All {list.length} {t} stores</option>{list.map((s) => <option key={s.store} value={s.store}>{s.name}, {s.mi.toFixed(1)} mi</option>)}</optgroup>); })}
         </select>
         <button className="secondary" onClick={() => go("filter")}><SlidersHorizontal />Filter{active ? " " + active : ""}</button>
         <input type="search" aria-label="Search deals" placeholder="Search name, SKU or UPC" value={f.q} onChange={(e) => change({ q: e.target.value })} />
@@ -93,7 +98,7 @@ export function FilterSheet({ built, f, set, close }) {
         <label className="row check" key={k}><input type="checkbox" checked={f[k]} onChange={(e) => change({ [k]: e.target.checked })} />{t}</label>
       ))}
       <p>Set aside: seen over 7 days ago, not found, rang normal, or a penny lead with a regular price under $20.</p>
-      <p>Profit is a rough estimate after a 13% fee. Penny leads are ranked using your own record: {built.hits.wins} of {built.hits.tries} checks rang $0.01. A confirmed penny with no known regular price is ranked as if worth $50.</p>
+      <p>Profit is a rough estimate after a 13% fee. Penny leads are ranked using your own record: {built.hits.wins} of {built.hits.tries} checks rang at $0.01, or $0.02 at Lowe&apos;s. A confirmed penny with no known regular price is ranked as if worth $50.</p>
       <div className="row"><button className="secondary grow" onClick={() => set({ ...startFilters, store: f.store, q: f.q, band: f.band })}>Reset</button><button className="primary grow" onClick={close}>Show {num(cards.length)} items</button></div>
     </div>
   );
@@ -107,7 +112,7 @@ export function Watchlist({ built, d, stores, open, catalog }) {
       <button className="secondary self" onClick={() => catalog("")}><Search />Find an item to save</button>
       {!list.length && <Empty><Bookmark /><p>Nothing saved yet. Open any item and tap Save.</p></Empty>}
       <div className="dcs">{list.map((w) => w.best ? <DealCard key={w.store + w.sku} item={w.item} best={w.best} rows={[w.best]} storeName={(id) => name.get(id) ?? "#" + id} open={open} /> : (
-        <button key={w.store + w.sku} className="panel pad between left" onClick={() => open(w.sku, w.store)}><span><b>{w.item?.name || "SKU " + w.sku}</b><small>{name.get(w.store) ?? "#" + w.store} · No saved price</small></span><ChevronRight size={16} /></button>
+        <button key={w.store + w.sku} className="panel pad between left" onClick={() => open(w.sku, w.store)}><span><b>{w.item?.name || skuText(w.sku)}</b><small>{name.get(w.store) ?? "#" + w.store} · No saved price</small></span><ChevronRight size={16} /></button>
       ))}</div>
     </>
   );

@@ -75,7 +75,7 @@ assert.equal(second.coverage.exact[0].sku,"1000012398");
 await scan();
 const notes=(await post('snapshot')).notes;
 assert.equal(notes.filter(x=>x.id.startsWith("reader-alert-")).length,1);
-assert.equal(notes.filter(x=>x.sku==="1000012398"&&x.message.startsWith("One cent")).length,1);
+assert.equal(notes.filter(x=>x.sku==="1000012398"&&x.message.startsWith("$0.01 reported")).length,1);
 await post("settings",{zip:"10001",radius:50});
 const far=await post('cloud-status');
 assert.equal(far.community.reports.length,0);

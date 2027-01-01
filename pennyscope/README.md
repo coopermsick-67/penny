@@ -1,6 +1,6 @@
 # PennyScope
 
-Finds penny ($0.01) and 50%+ clearance leads at the 18 Home Depot stores within 50 miles of 45150. It runs on your computer. Your data stays there.
+Finds penny ($0.01) and 50%+ clearance leads at 18 Home Depot stores, and $0.02 and 50%+ clearance leads at 19 Lowe's stores, within 50 miles of 45150. It runs on your computer. Your data stays there.
 
 ## Start
 
@@ -12,19 +12,13 @@ Your data is saved in `userdata/`. Copy that folder to back it up.
 
 ## Scan
 
-1. In Chrome open `chrome://extensions`, turn on Developer mode, choose **Load unpacked** and pick the `scan-connector` folder here. Remove the old scanner first.
-2. Sign in at homedepot.com and leave that tab open.
-3. Click the PennyScope toolbar button. Choose **Penny and clearance** or **Clearance 50%+ only**, then **Run scan**.
-4. Choose **Download Full Results CSV**.
-5. In PennyScope open Filter, Scan center, **Import scan CSV**.
+See [scan-connector/README.md](scan-connector/README.md) for setup, Home Depot, Lowe's and continuous scanning.
 
-If Home Depot refuses a request the scan stops and keeps everything priced so far. Import that, and press **Resume** later for the rest. The scanner does not disguise itself or retry a refusal.
-
-**Save products on this page** reads the Home Depot page you have open and sends nothing. Use it on clearance pages to add SKUs that are not in the catalog.
+To load a scan here, open **Files and settings** in the scanner and choose **Download full results CSV**. Then in PennyScope open Filter, Scan center, **Import scan CSV**.
 
 ### How long it takes
 
-A full scan is 2,160 price requests (1,438 SKUs, 12 at a time, 18 stores), plus aisles for deals only, plus up to 300 SKU searches at the end. The older scanner took 12 minutes on its one recorded full run. This version sends fewer requests but has not been timed on the live site.
+A full Home Depot scan is 2,160 price requests (1,438 SKUs, 12 at a time, 18 stores), plus aisles for deals only, plus up to 300 SKU searches at the end. The older scanner took 12 minutes on its one recorded full run. This version sends fewer requests but has not been timed on the live site.
 
 ### Files from another price service
 
@@ -43,7 +37,7 @@ Filter, **Save a phone copy** downloads one file. Send it to your phone and open
 
 ## Tests
 
-`npm test` needs only Node. `npm run test:browser` also needs Playwright with Chromium. The scanner test uses a fake Home Depot.
+`npm test` needs only Node. `npm run test:browser` also needs Playwright with Chromium. The scanner tests use a fake Home Depot and a fake Lowe's.
 
 ## Layout
 

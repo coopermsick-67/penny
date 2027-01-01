@@ -76,7 +76,7 @@ do {
   rows.push(...page.rows);
   after = page.next;
 } while (after);
-const missing = await api("scan-list", {stores});
+const missing = await api("scan-list", {stores:stores.filter(s=>!s.startsWith("L"))});
 assert.equal(missing.skus.length, snapshot.catalog.n);
 assert.equal(new Set(missing.skus).size, missing.skus.length);
 const single = await api("scan-list", {stores:["3844","3844"]});
@@ -112,12 +112,12 @@ job = await advance({ DB: db }, job.id);
 assert.equal(job.stores, 4);
 db.sqlite.close();
 db = connect(path);
-for (let i = 0; i < 7 && job.state === "running"; i++)
+for (let i = 0; i < 12 && job.state === "running"; i++)
   job = await advance({ DB: db }, job.id);
 console.log(job);
 assert.equal(job.state, "complete");
 assert.equal(job.covered, 4246);
-assert.equal(job.stores, 19);
+assert.equal(job.stores, 38);
 assert.equal((await api("scan", { mode: "scheduled" })).state, "skipped");
 const sku = "0000012345",
   store = "3844",

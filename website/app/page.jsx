@@ -13,7 +13,7 @@ import { Item } from "./item";
 import { Trip } from "./trip";
 import { Update } from "./update";
 import { buildDeals, isPenny } from "../lib/deals.mjs";
-import { summarize, kOf, DAY, radii } from "../lib/engine.mjs";
+import { summarize, kOf, DAY, radii, idOK, isLowes, plainId } from "../lib/engine.mjs";
 
 const views = {
   deals: ["Deals", Tags], stores: ["Stores", Store], trip: ["Trip", Route], more: ["More", Menu],
@@ -29,7 +29,7 @@ const toHash = (v, sku = "", store = "", text = "") => "#/" + [v, sku, store].fi
 function readHash() {
   const [path, query] = location.hash.replace(/^#\//, "").split("?"), [view, sku = "", store = ""] = path.split("/").map((v) => { try { return decodeURIComponent(v); } catch { return ""; } });
   const text = new URLSearchParams(query).get("q") || "";
-  return view === "item" && /^\d{6,10}$/.test(sku) ? { view, sku, store, text } : { view: Object.hasOwn(views, view) ? view : "deals", sku: "", store: "", text };
+  return view === "item" && idOK(sku) ? { view, sku, store, text } : { view: Object.hasOwn(views, view) ? view : "deals", sku: "", store: "", text };
 }
 const Logo = () => <span className="logo"><img alt="" src="/favicon.svg" /><b>PennyScope</b></span>;
 function LocationForm({ d, save, locate, toast }) {
@@ -142,8 +142,8 @@ function QuickSearch({ term, initial, open, toast, go }) {
             <div>
               <b>{p.name || "Unresolved catalog SKU"}</b>
               <small>
-                SKU {p.sku}
-                {p.internet ? " · Internet #" + p.internet : ""}
+                {isLowes(p.sku) ? "Lowe's item" : "SKU"} {plainId(p.sku)}
+                {p.internet ? " · Internet #" + plainId(p.internet) : ""}
               </small>
             </div>
             <ChevronRight />
@@ -177,7 +177,7 @@ export default function App() {
   function go(view, sku, store, text) { close(); const next = toHash(view, sku, store, text); if (next === location.hash) window.scrollTo(0, 0); else location.hash = next; }
   function open(sku, store = "", swap = false) {
     close();
-    const next = toHash("item", sku, store || f.store || d?.stores[0]?.store);
+    const next = toHash("item", sku, [store, f.store].find((s) => /\d/.test(s) && isLowes(s) === isLowes(sku)) || d?.stores.find((s) => isLowes(s.store) === isLowes(sku))?.store);
     if (swap) { history.replaceState(history.state, "", next); setNav(readHash()); window.scrollTo(0, 0); } else location.hash = next;
   }
   const catalog = (text = "") => { setFind(text); setModal("Search every saved SKU"); };
@@ -275,7 +275,7 @@ export default function App() {
       const { skus, gaps } = await post("scan-list", { stores: ids });
       if (!skus.length) return toast("Every selected pair has a recent local price.");
       const scope = ids.length === 1 ? ids[0] : ids.length + "-stores";
-      download("PennyScope-" + scope + "-recheck.txt", skus.join("\n") + "\n", "text/plain");
+      download("PennyScope-" + scope + "-recheck.txt", skus.map(plainId).join("\n") + "\n", "text/plain");
       toast(num(skus.length) + " SKUs covering " + num(gaps) + " missing store prices");
     } catch (e) {
       toast(e.message);
@@ -359,7 +359,7 @@ export default function App() {
   if (!d || !built)
     return <div className="boot"><Logo />{issue ? <><p>{issue}</p>{/sign in/i.test(issue) && <a className="primary" target="_top" href="/signin-with-chatgpt?return_to=/">Sign in with ChatGPT</a>}<button onClick={boot} className={/sign in/i.test(issue) ? "secondary" : "primary"}>Retry</button></> : <p className="row"><LoaderCircle className="spin" />{init}</p>}</div>;
 
-  const view = nav.view, initial = f.store || stores[0]?.store || "", last = Math.max(0, ...d.stats.map((s) => s.last || 0));
+  const view = nav.view, initial = (/\d/.test(f.store) && f.store) || stores[0]?.store || "", last = Math.max(0, ...d.stats.map((s) => s.last || 0));
   const area = () => setModal("Search area"), tab = TABS.includes(view) ? view : view === "item" ? "deals" : "more";
   const row = (k) => { const [name, I, hint] = views[k]; return <button key={k} className="line left" onClick={() => go(k)}><I /><span className="grow"><b>{name}</b><small>{hint}</small></span>{k === "update" && raw.held > 0 && <i className="tag off">{raw.held} to review</i>}<ChevronRight size={16} /></button>; };
   const areaForm = <LocationForm d={d} save={save} toast={toast} locate={locateMe} />;
@@ -388,11 +388,11 @@ export default function App() {
   else if (view === "trip") content = <Trip {...{ built, stores, watch, open, check, toast }} center={d.center} cost={d.settings.cost} />;
   else if (view === "more") content = <><section className="panel menu">{EXTRA.map(row)}</section><p className="row"><LockKeyhole size={16} />Private to your account</p></>;
   else if (view === "update") content = <Update key={nav.text} last={last} preset={nav.text} reload={load} toast={toast} version={version} />;
-  else if (view === "log") content = stores.length ? <section className="panel pad"><Entry data={{ area: { zip: d.settings.zip, radius: d.settings.radius, first: stores[0].store }, places: stores }} chosen={initial} done={async (r) => { toast(usd(r.cents) + " saved for SKU " + r.sku); await load(); open(r.sku, r.store); }} /></section> : <Empty>No stores in this area.</Empty>;
+  else if (view === "log") content = stores.length ? <section className="panel pad"><Entry data={{ area: { zip: d.settings.zip, radius: d.settings.radius, first: stores[0].store }, places: stores }} chosen={initial} done={async (r) => { toast(usd(r.cents) + " saved for " + plainId(r.sku)); await load(); open(r.sku, r.store); }} /></section> : <Empty>No stores in this area.</Empty>;
   else if (view === "barcode") content = stores.length ? <Scanner stores={stores} initial={initial} open={open} toast={toast} add={(v) => go("update", "", "", v)} /> : <Empty>No stores in this area.</Empty>;
   else if (view === "watch") content = <Watchlist {...{ built, d, stores, open, catalog }} />;
   else if (view === "checks") content = <><Stats d={d} stores={stores} prices={ranked} /><section className="panel pad"><h2>Every check</h2><Checks visits={d.visits} open={open} /></section></>;
-  else if (view === "history") content = pairs ? <Board keyName={8} {...{ stores, open, toggle, watch }} rows={ranked} initial={f.store} /> : <div className="notice"><LoaderCircle className="spin" />Loading every saved price...</div>;
+  else if (view === "history") content = pairs ? <Board keyName={8} {...{ stores, open, toggle, watch }} rows={ranked} initial={/\d/.test(f.store) ? f.store : ""} /> : <div className="notice"><LoaderCircle className="spin" />Loading every saved price...</div>;
   else if (view === "radar") content = d.ownerSources ? <PriceRadar key={d.settings.zip + "/" + d.settings.radius} d={d} open={open} reload={load} upload={() => go("update")} /> : <><Cloud d={d} open={open} reload={load} /><Discovery d={d} open={open} reload={load} toast={toast} /></>;
   else if (view === "data") content = (
     <>

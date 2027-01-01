@@ -116,7 +116,7 @@ export function Bulk({ preset = "", reload, toast, stores }) {
         let result;
         for (let retry = 0; retry < 3; retry++) {
           try {
-            const scanner=batch.every(r=>r?.source==="homedepot_graphql_mediaPriceInventory" && r?.store && r?.itemId) ? "pennytool-6.3" : undefined;
+            const scanner=batch.every(r=>(r?.source==="homedepot_graphql_mediaPriceInventory" || r?.source==="lowes_page") && r?.store && r?.itemId) ? "pennytool-6.3" : undefined;
             result = await post("import", { kind, attest, rows: batch, scanner });
             break;
           } catch (e) {

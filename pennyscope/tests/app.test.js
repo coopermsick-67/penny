@@ -44,7 +44,7 @@ test("nothing outside a verified pair carries a percent", () => {
 });
 test("import rejects unusable files and changes nothing", () => {
   const s = fresh(), before = counts(s);
-  for (const [text, re] of [["", /empty/], [H, /header but no rows/], ["a,b\n1,2\n", /Missing columns/], [H + row({ at: "" }), /no scan time/], [H + row({ at: "2027-02-01T00:00:00Z" }), /future/], [H + row({ clearance: "0.00" }), /\$0\.00/], [H + row({ store: "0121" }), /18 stores/], [H + row({ clearance: "120" }), /above the regular/], [H + '"broken', /damaged/]]) assert.throws(() => s.import("x.csv", text), re);
+  for (const [text, re] of [["", /empty/], [H, /header but no rows/], ["a,b\n1,2\n", /Missing columns/], [H + row({ at: "" }), /no scan time/], [H + row({ at: "2027-02-01T00:00:00Z" }), /future/], [H + row({ clearance: "0.00" }), /\$0\.00/], [H + row({ store: "0121" }), /not one of your stores/], [H + row({ clearance: "120" }), /above the regular/], [H + '"broken', /damaged/]]) assert.throws(() => s.import("x.csv", text), re);
   assert.equal(counts(s), before);
 });
 test("import classifies, keeps the newest repeat and refuses the same file", () => {

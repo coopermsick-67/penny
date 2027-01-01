@@ -11,7 +11,7 @@ import { CLEARANCE_BANDS } from "./lib/rules.js";
 
 const root = fileURLToPath(new URL(".", import.meta.url));
 const MIME = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".jpg": "image/jpeg", ".png": "image/png", ".webp": "image/webp" };
-const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: https://images.thdstatic.com; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: https://images.thdstatic.com https://mobileimages.lowes.com; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 const sniff = (b) => (b[0] === 0xff && b[1] === 0xd8 ? ".jpg" : b.subarray(0, 8).toString("hex") === "89504e470d0a1a0a" ? ".png" : b.subarray(0, 4).toString() === "RIFF" && b.subarray(8, 12).toString() === "WEBP" ? ".webp" : null);
 
 export function createApp({ dataDir, clock }) {
@@ -55,7 +55,7 @@ export function createApp({ dataDir, clock }) {
         if (path === "/api/import") return json(200, store.import(decodeURIComponent(req.headers["x-filename"] || "scan.csv"), (await body(req, 60e6)).toString("utf8")));
         if (path === "/api/photo") {
           const sku = url.searchParams.get("sku") || "", data = await body(req, 8e6), ext = sniff(data);
-          if (!/^\d{4,10}$/.test(sku) || !store.state().products[sku]) return json(400, { error: "Unknown SKU." });
+          if (!/^L?\d{3,10}$/.test(sku) || !store.state().products[sku]) return json(400, { error: "Unknown SKU." });
           if (!ext) return json(400, { error: "Use a JPG, PNG or WEBP photo." });
           const name = `${sku}-${Date.now()}${ext}`;
           writeFileSync(join(userPhotos, name), data);

@@ -11,7 +11,7 @@ import {
   locate,
   replace,
 } from "./store.mjs";
-import { score, DAY, H, VERSION, clean } from "../lib/engine.mjs";
+import { score, DAY, H, VERSION, clean, FLOOR_SQL } from "../lib/engine.mjs";
 export async function start(db, args) {
   const active = await one(
     db,
@@ -257,7 +257,7 @@ export async function advance(env, id) {
             ),
             q(
               db,
-              `SELECT COUNT(*) n FROM store_products a WHERE store=? AND (flag=1 or local=1) AND issue IS NULL AND at>=? AND NOT EXISTS (SELECT 1 FROM price_observations b WHERE b.store=a.store AND b.sku=a.sku AND b.at<a.at AND (b.flag=1 or b.local=1)) ${where}`,
+              `SELECT COUNT(*) n FROM store_products a WHERE store=? AND (flag=1 or (local>0 AND local<=${FLOOR_SQL("store")})) AND issue IS NULL AND at>=? AND NOT EXISTS (SELECT 1 FROM price_observations b WHERE b.store=a.store AND b.sku=a.sku AND b.at<a.at AND (b.flag=1 or (b.local>0 AND b.local<=${FLOOR_SQL("b.store")}))) ${where}`,
               t.store,
               Math.max(
                 job.start - DAY,
@@ -273,7 +273,7 @@ export async function advance(env, id) {
             ),
             q(
               db,
-              `SELECT count(*) n FROM store_products a WHERE store=? AND local>1 AND local<base AND issue IS NULL AND at>=? AND NOT EXISTS(SELECT 1 FROM clearance_events b WHERE b.store=a.store AND b.sku=a.sku AND b.at<a.at) ${where}`,
+              `SELECT count(*) n FROM store_products a WHERE store=? AND local>${FLOOR_SQL("store")} AND local<base AND issue IS NULL AND at>=? AND NOT EXISTS(SELECT 1 FROM clearance_events b WHERE b.store=a.store AND b.sku=a.sku AND b.at<a.at) ${where}`,
               t.store,
               Math.max(
                 job.start - DAY,

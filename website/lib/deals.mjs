@@ -1,6 +1,6 @@
 // Groups saved store evidence into one entry per product. Pure functions, integer cents.
 // Percent off always comes from a regular and a clearance price in ONE store record.
-import { DAY } from "./engine.mjs";
+import { DAY, floorOf, floorText, isFloor, isLowes } from "./engine.mjs";
 import { learnFromSales, resaleEstimate } from "./resale.mjs";
 
 export const FRESH_DAYS = 7;
@@ -26,12 +26,12 @@ export function placeText(r) {
 
 function kindOf(p, check) {
   const seen = p?.at || 0, checked = check ? checkTime(check) : 0;
-  const priced = !p?.issue && p?.local > 1 && p.base > p.local;
+  const priced = !p?.issue && p?.local > 0 && !isFloor(p.store, p.local) && p.base > p.local;
   if (check && ["cent", "bought"].includes(check.outcome) && !(priced && seen > checked)) return "confirmed";
   // The register beats a scanner flag. Only a newer visible price brings the item back.
   if (check?.outcome === "other" && !(priced && seen > checked)) return "rang_normal";
   if (!p || p.issue) return "none";
-  if (p.local === 1) return "cent";
+  if (isFloor(p.store, p.local)) return "cent";
   if (priced) return pctOff(p.base, p.local) >= 50 ? "clearance" : "none";
   if (p.local != null) return "none";
   if (p.flag) return "flag";
@@ -40,16 +40,17 @@ function kindOf(p, check) {
 
 /** 0 to 100 ranking, not a chance. 100 only for a register check at this store. */
 export function pennyScore(r, peers, now) {
-  if (r.kind === "confirmed") return [100, ["Rang $0.01 at this store's register"]];
+  const floor = floorText(r.store);
+  if (r.kind === "confirmed") return [100, ["Rang " + floor + " at this store's register"]];
   if (r.kind === "rang_normal") return [5, ["Rang a normal price at this store's register"]];
   if (!isPenny(r)) return [null, []];
-  const [start, text] = { cent: [78, "$0.01 listed here"], flag: [55, "Clearance status with no price shown here"], removed: [40, "Clearance price disappeared here"] }[r.kind];
+  const [start, text] = { cent: [78, floor + " listed here"], flag: [55, "Clearance status with no price shown here"], removed: [40, "Clearance price disappeared here"] }[r.kind];
   let s = start;
   const why = [text + ": starts at " + start];
   const add = (n, t) => { s += n; why.push((n > 0 ? "+" : "") + n + " " + t); };
   if (r.aisle && r.bay) add(7, "aisle and bay known");
   if (r.qty > 0) add(6, r.qty + " in stock"); else if (r.qty === 0) add(-4, "stock shows 0");
-  if (peers.confirmed) add(9, "rang $0.01 at another store");
+  if (peers.confirmed) add(9, "rang " + floor + " at another store");
   if (peers.normal) add(-12, "rang normal at another store");
   if (peers.signals) add(peers.signals > 1 ? 8 : 4, "same signal at " + peers.signals + " other store" + (peers.signals > 1 ? "s" : ""));
   if (r.previous > 1) add(8, "had a clearance price here before");
@@ -62,7 +63,7 @@ export function pennyScore(r, peers, now) {
   return [Math.max(0, Math.round(s)), why];
 }
 
-/** Share of your own penny checks that rang $0.01, one result per store and product. */
+/** Share of your own penny checks that rang $0.01 (Lowe's $0.02), one result per store and product. */
 export function hitRate(checks) {
   const seen = new Map();
   for (const c of [...checks].sort((a, b) => checkTime(b) - checkTime(a))) {
@@ -93,9 +94,9 @@ export function buildDeals(data, now = Date.now()) {
     const gone = visit && GONE[visit.outcome] && now - checkTime(visit) < 14 * DAY && checkTime(visit) >= (p?.at || 0) - DAY ? GONE[visit.outcome] : null;
     item.rows.push({
       store, sku, name: item.name, kind, mi: stores.get(store).mi, at: atRegister ? checkTime(check) : p?.at || 0,
-      was: p?.base > 1 ? p.base : null, now: kind === "confirmed" || kind === "cent" ? 1 : kind === "rang_normal" ? check.price : kind === "none" && p?.issue ? null : p?.local ?? null,
+      was: p?.base > 1 ? p.base : null, now: kind === "confirmed" ? floorOf(store) : kind === "cent" ? p.local : kind === "rang_normal" ? check.price : kind === "none" && p?.issue ? null : p?.local ?? null,
       pct: kind === "clearance" ? pctOff(p.base, p.local) : null, previous: p?.previous ?? null, issue: p?.issue ?? null,
-      aisle: p?.aisle ?? null, bay: p?.bay ?? null, qty: p?.qty != null && now - p.stockAt < DAY / 2 ? p.qty : null,
+      aisle: p?.aisle ?? null, bay: p?.bay ?? null, markdown: p?.status === "MARKDOWN", qty: p?.qty != null && now - p.stockAt < DAY / 2 ? p.qty : null,
       gone, visit: visit?.outcome ?? null, source: p?.source ?? null,
     });
   }
@@ -105,7 +106,7 @@ export function buildDeals(data, now = Date.now()) {
     for (const r of item.rows) {
       const others = item.rows.filter((x) => x !== r);
       [r.score, r.why] = pennyScore(r, { confirmed: others.some((x) => x.kind === "confirmed"), normal: others.some((x) => x.kind === "rang_normal"), signals: others.filter((x) => ["cent", "flag", "removed"].includes(x.kind)).length }, now);
-      const buy = isPenny(r) ? 1 : r.kind === "clearance" ? r.now : null;
+      const buy = isPenny(r) ? floorOf(r.store) : r.kind === "clearance" ? r.now : null;
       r.resale = resaleEstimate({ sku: r.sku, name: item.name, retail: r.was ?? retail, buy }, learned, month);
       // Ranking value in cents. A penny lead counts at your own success rate.
       const weight = r.kind === "clearance" ? 1 : r.kind === "confirmed" || r.kind === "cent" ? 0.5 : (hits.rate * (r.score ?? 0)) / 60;
@@ -120,6 +121,8 @@ export function buildDeals(data, now = Date.now()) {
   return { items: [...items.values()].filter((i) => i.rows.length), hits, now };
 }
 
+/** A store number, or every store of one chain. */
+export const inStore = (pick, store) => !pick || pick === store || (pick === "lowes" && isLowes(store)) || (pick === "homedepot" && !isLowes(store));
 export const SORTS = { profit: "Best estimated profit", discount: "Biggest discount", price: "Lowest price", near: "Nearest store", recent: "Newest", score: "Penny score" };
 const order = {
   profit: (a, b) => b.rank - a.rank, discount: (a, b) => (b.pct ?? (isPenny(b) ? 99.5 : -1)) - (a.pct ?? (isPenny(a) ? 99.5 : -1)),
@@ -131,9 +134,9 @@ export function pickDeals(items, f) {
   const tie = (a, b) => by(a, b) || b.rank - a.rank || a.mi - b.mi || a.sku.localeCompare(b.sku);
   let aside = 0;
   for (const item of items) {
-    const text = [item.name, item.sku, item.internet, item.upc, item.model, item.brand].join(" ").toLowerCase();
+    const text = [item.name, item.sku, isLowes(item.sku) ? "lowes lowe's" : "home depot", item.internet, item.upc, item.model, item.brand].join(" ").toLowerCase();
     if (!words.every((w) => text.includes(w))) continue;
-    const fits = item.rows.filter((r) => (!f.store || r.store === f.store)
+    const fits = item.rows.filter((r) => inStore(f.store, r.store)
       && (r.kind === "rang_normal" ? f.band !== "clearance" : isPenny(r) ? f.band !== "clearance" : r.kind === "clearance" && f.band !== "penny")
       && (!f.pct || isPenny(r) || r.pct >= f.pct) && (!f.profit || (r.resale?.profit ?? -1) >= f.profit)
       && (!f.under1 || isPenny(r) || r.now < 100) && (!f.aisle || (r.aisle && r.bay)) && (!f.register || r.kind === "confirmed") && (!f.small || !r.resale?.bulky));

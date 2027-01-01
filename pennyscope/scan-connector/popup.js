@@ -5,12 +5,14 @@ async function refresh() {
   try {
     const s = await send({ action: "getStatus" });
     if (!s || !s.ok) return;
+    const c = s.bandCounts || {};
     $("counts").innerHTML =
-      "Catalog <b>" + s.catalogCount.toLocaleString() + " SKUs</b>, " +
-      s.mappedCount.toLocaleString() + " price-mapped<br>" +
-      s.storeCount + " stores, 50 miles of 45150<br>" +
-      "New finds waiting: <b>" + s.newFinds + "</b><br>" +
-      "PENNY <b>" + (s.bandCounts?.penny||0) + "</b>, Clearance 50%+ <b>" + (s.bandCounts?.clearance50Plus||0) + "</b>, 75%+ <b>" + (s.bandCounts?.clearance_75_plus||0) + "</b>, Under $1 <b>" + (s.bandCounts?.under_1||0) + "</b>";
+      "Penny leads <b>" + (c.penny || 0) + "</b>, clearance 50%+ <b>" + (c.clearance50Plus || 0) + "</b><br>" +
+      "New finds waiting <b>" + s.newFinds + "</b><br>" +
+      "Home Depot: " + s.mappedCount.toLocaleString() + " of " + s.catalogCount.toLocaleString() + " SKUs can be priced, " + s.storeCount + " stores<br>" +
+      "Lowe's: " + s.lowes.pages.length + " pages, " + s.lowes.items + " items, " + s.lowes.prices + " saved prices";
+    drawAuto(s.auto);
+    drawPages(s.lowes.pages);
     const p = s.progress || {};
     $("status").textContent = p.text || "Idle.";
     $("fill").style.width = Math.max(0, Math.min(100, p.percent || 0)) + "%";
@@ -20,19 +22,43 @@ async function refresh() {
       : "No finished run yet. ";
     $("meta").textContent = last + (p.store ? "Now: " + p.store + " " : "") +
       (p.percent ? p.percent + "%" : "") +
-      " Keep the Home Depot tab open while it runs.";
+      " Keep the store tab open while it runs.";
     if (document.activeElement !== $("hunt")) $("hunt").value = s.huntThreshold;
     if (document.activeElement !== $("mode")) $("mode").value = s.scanMode;
-    $("runDeep").disabled = !!s.running;
+    $("runDeep").disabled = $("runLowes").disabled = !!s.running;
     $("pause").disabled = !s.running;
   } catch (e) { /* service worker waking up */ }
 }
 
+const when = t => (t ? new Date(t).toLocaleString("en-US", { weekday: "short", hour: "numeric", minute: "2-digit" }) : "now");
+function drawAuto(a) {
+  if ($("autoBox").contains(document.activeElement) && document.activeElement.tagName === "SELECT") return;
+  $("autoHd").checked = a.hd; $("autoLowes").checked = a.lowes; $("autoSend").checked = a.send; $("autoHours").value = String(a.hours);
+  const list = [["hd", "Home Depot"], ["lowes", "Lowe's"]].filter(([k]) => a[k]);
+  $("autoState").textContent = list.some(([k]) => a.stop[k]) ? "needs you" : list.length ? "on" : "off";
+  $("autoNext").textContent = list.map(([k, n]) => n + (a.stop[k] ? " stopped after " + a.stop[k] + ". Click Resume to try again." : " scans next: " + when(a.next[k]) + ".")).join(" ");
+}
+let drawn = "";
+function drawPages(pages) {
+  if (drawn === (drawn = JSON.stringify(pages))) return;
+  $("lowesPages").replaceChildren(...pages.map(p => {
+    const row = document.createElement("div"), name = document.createElement("span"), x = document.createElement("button");
+    row.className = "page"; name.textContent = p.title; name.title = p.url; x.textContent = "Remove"; x.setAttribute("aria-label", "Remove " + p.title);
+    x.onclick = async () => { await send({ action: "removeLowesPage", url: p.url }); refresh(); };
+    row.append(name, x); return row;
+  }));
+}
+for (const id of ["autoHd", "autoLowes", "autoSend", "autoHours"]) $(id).onchange = async () => {
+  await send({ action: "setAuto", value: { hd: $("autoHd").checked, lowes: $("autoLowes").checked, send: $("autoSend").checked, hours: $("autoHours").value } });
+  $(id).blur(); refresh();
+};
+$("addPage").onclick = async () => { const r = await send({ action: "addLowesPage" }); $("msg").textContent = r && r.ok ? "Page added to the Lowe's scan." : (r && r.message) || "Could not add this page."; refresh(); };
+$("runLowes").onclick = async () => { const r = await send({ action: "runLowes" }); if (r && !r.ok) $("msg").textContent = r.message || r.reason; refresh(); };
 $("runDeep").onclick = async () => { await send({ action: "runDeep" }); refresh(); };
 $("mode").onchange = () => send({ action: "setMode", value: $("mode").value });
 $("savePage").onclick = async () => {
   const r = await send({ action: "savePage" });
-  $("msg").textContent = r && r.ok ? r.products + " products saved, " + r.deals + " deals, " + r.added + " new SKUs." : ((r && (r.message || r.reason)) || "Could not read this page.");
+  $("msg").textContent = r && r.ok ? r.products + " products saved, " + r.deals + " deals." + (r.store ? " Store: " + r.store + "." : " " + r.added + " new SKUs.") : ((r && (r.message || r.reason)) || "Could not read this page.");
   refresh();
 };
 $("pause").onclick = async () => { await send({ action: "pause" }); refresh(); };
@@ -57,12 +83,12 @@ $("downloadFull").onclick = async () => {
   refresh();
 };
 async function doImport(text) {
-  if (!String(text || "").trim()) { $("msg").textContent = "Paste SKUs or pick a file first."; return; }
-  const r = await send({ action: "importSkus", text });
-  $("msg").textContent = r && r.ok
-    ? "Imported: " + r.added + " added, " + r.already + " already tracked, " +
-      r.rejected + " rejected. Catalog now " + r.catalogCount.toLocaleString() + " SKUs."
-    : "Import failed: " + ((r && r.reason) || "unknown");
+  const lowes = $("importFor").value === "lowes";
+  if (!String(text || "").trim()) { $("msg").textContent = "Paste items or pick a file first."; return; }
+  const r = await send({ action: lowes ? "importLowes" : "importSkus", text });
+  $("msg").textContent = !r || !r.ok ? "Could not add them: " + ((r && r.reason) || "unknown")
+    : lowes ? r.added + " Lowe's items added, " + r.total + " in the scan. Up to 60 are checked per scan."
+    : r.added + " added, " + r.already + " already tracked, " + r.rejected + " rejected. " + r.catalogCount.toLocaleString() + " SKUs in the scan.";
   refresh();
 }
 $("importPaste").onclick = () => doImport($("importText").value);

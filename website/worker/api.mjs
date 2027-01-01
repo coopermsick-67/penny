@@ -25,7 +25,7 @@ import {
 import {cloudStatus,cloudScan,addNational} from "./cloud.mjs";
 import { plan, monitor } from "./monitor.mjs";
 import { start, advance } from "./jobs.mjs";
-import { idOK, clean, radii } from "../lib/engine.mjs";
+import { idOK, storeOK, clean, radii } from "../lib/engine.mjs";
 async function image(req) {
   notEmpty(Number(req.headers.get("content-length")) <= 8000000, "Maximum 8 MB");
   const b = new Uint8Array(await req.arrayBuffer());
@@ -238,7 +238,7 @@ export async function handle(req, env) {
             favorites: () =>
               Array.isArray(v) &&
               v.length <= 500 &&
-              v.every((s) => /^\d{4}$/.test(s)),
+              v.every((s) => storeOK(s)),
             cost: () => Number.isFinite(v) && v >= 0 && v < 20,
             increment: () => [0, 4, 8, 12].includes(v),
           }[k]?.(),

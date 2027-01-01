@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { parseCsv } from "./csv.js";
 import { tx, one } from "./db.js";
-import { STORE } from "./stores.js";
+import { STORE, isFloor, isLowes } from "./stores.js";
 import { atLeastOff, isPair, toCents } from "./rules.js";
 
 export class ImportError extends Error {}
@@ -24,16 +24,16 @@ const ALIASES = {
 };
 const isTrue = (v) => /^(true|1|yes)$/i.test(v || "");
 
-/** Home Depot CDN only, and the SKU row it came with. */
-export const safePhotoUrl = (u) => { try { const x = new URL(u); return x.protocol === "https:" && x.hostname === "images.thdstatic.com" ? x.href : ""; } catch { return ""; } };
+/** Home Depot and Lowe's picture hosts only, and the SKU row it came with. */
+export const safePhotoUrl = (u) => { try { const x = new URL(u); return x.protocol === "https:" && ["images.thdstatic.com", "mobileimages.lowes.com"].includes(x.hostname) ? x.href : ""; } catch { return ""; } };
 
 /** One CSV row to an observation, or { reject: reason }. */
 export function classify(raw, col, nowMs) {
   const g = (k) => (col[k] ? raw[col[k]] ?? "" : "");
-  const store = g("store").replace(/^#/, "").padStart(4, "0");
-  if (!STORE.has(store)) return { reject: "not one of the 18 stores" };
-  const sku = g("sku").replace(/[-\s]/g, "").replace(/^0+(?=\d)/, "");
-  if (!/^(\d{6}|\d{10})$/.test(sku)) return { reject: "SKU is not 6 or 10 digits" };
+  const id = g("store").replace(/^#/, "").toUpperCase(), lowes = isLowes(id), store = lowes ? "L" + id.slice(1).padStart(4, "0") : id.padStart(4, "0");
+  if (!STORE.has(store)) return { reject: "not one of your stores" };
+  const digits = g("sku").toUpperCase().replace(/[-\s]/g, "").replace(/^(L?)0+(?=\d)/, "$1"), sku = lowes && /^\d/.test(digits) ? "L" + digits : digits;
+  if (!(lowes ? /^L\d{3,8}$/ : /^(\d{6}|\d{10})$/).test(sku)) return { reject: lowes ? "not a Lowe's item number" : "SKU is not 6 or 10 digits" };
   const t = Date.parse(g("at"));
   if (!g("at") || !Number.isFinite(t)) return { reject: "no scan time" };
   if (t > nowMs + 3600000) return { reject: "scan time is in the future" };
@@ -46,7 +46,7 @@ export function classify(raw, col, nowMs) {
   if (was != null && now != null && now > was) return { reject: "clearance is above the regular price" };
 
   let signal;
-  if (now === 1 || was === 1) signal = "cent";
+  if (isFloor(store, now) || isFloor(store, was)) signal = "cent";
   else if (now != null) signal = isPair(was, now) ? "clearance" : was == null ? "price_gone" : "normal";
   else if (status === "CLEARANCE") signal = isTrue(g("penny")) ? "fingerprint" : "price_gone";
   else if (was != null) signal = "normal";
@@ -58,9 +58,9 @@ export function classify(raw, col, nowMs) {
     && Number(stockRaw) < 1000 && !(Number(stockRaw) > 250 && was >= 2500) ? Number(stockRaw) : null;
   const aisle = g("aisle");
   return {
-    store, sku, signal, was: was === 1 ? null : was, now, at: new Date(t).toISOString(), stock,
+    store, sku, signal, was: isFloor(store, was) ? null : was, now, at: new Date(t).toISOString(), stock,
     aisle, exact: /^[^/]+\/[^/]+$/.test(aisle) && !/search/i.test(aisle) ? 1 : 0,
-    name: g("name").slice(0, 300), itemId: /^\d{9}$/.test(g("itemId")) ? g("itemId") : "",
+    name: g("name").slice(0, 300), itemId: (lowes ? /^L\d{3,12}$/ : /^\d{9}$/).test(g("itemId")) ? g("itemId") : "",
     model: g("model").slice(0, 60), upc: /^\d{12,13}$/.test(g("upc")) ? g("upc") : "", photo: safePhotoUrl(g("photo")),
     // A new row earns a place only as a penny signal, a lost clearance price, or a verified 50%+ drop.
     deal: ["cent", "fingerprint", "price_gone"].includes(signal) || atLeastOff(was, now, 50),
@@ -125,7 +125,7 @@ export function importCsv(db, { filename, text, nowMs = Date.now(), fault }) {
     for (const o of obs) {
       const prev = find.get(o.store, o.sku);
       if (!prev && !o.deal) { sum.notDeals++; continue; }
-      product.run(o.sku, o.name, o.itemId, o.model, o.upc, o.photo, o.photo ? "Home Depot product photo for this SKU" : "");
+      product.run(o.sku, o.name, o.itemId, o.model, o.upc, o.photo, o.photo ? (isLowes(o.sku) ? "Lowe's" : "Home Depot") + " product photo for this SKU" : "");
       if (!log.run(o.store, o.sku, o.signal, o.was, o.now, o.at, filename, id).changes) { sum.alreadySeen++; continue; }
       if (prev?.last_seen && Date.parse(prev.last_seen) > Date.parse(o.at)) { sum.older++; continue; }
       const verified = isPair(o.was, o.now) ? 1 : 0;

@@ -117,4 +117,43 @@ assert.ok((await post("cloud-status", { filter: "all", sort: "price" })).page.ro
 await post("cloud-status", { sort: "constructor" }, 400);
 const big = pickDeals(built.items, { q: "", band: "all", sort: "profit" }); assert.ok(big.cards.length > 50);
 console.log("ok radar; deals tests passed,", big.cards.length, "current cards");
+// Lowe's: its own stores and numbers, a $0.02 floor, and no mixing with Home Depot.
+{
+  const L = "L1664", HD = "3844", n = Date.now(), t = new Date(n - 3600000).toISOString();
+  const lowes = (sku, o) => ({ store: L, sku, itemId: "L100" + sku.slice(1), url: "https://www.lowes.com/pd/Thing/100" + sku.slice(1), observedAt: t, source: "lowes_page", ...o });
+  const r = await post("import", { scanner: "pennytool-6.3", rows: [
+    lowes("L1234501", { name: "Lowes lamp", price: 80, clearance: 20, status: "CLEARANCE", photoUrl: "https://mobileimages.lowes.com/productimages/a/b.jpg?size=pdhi" }),
+    lowes("L1234502", { name: "Lowes saw", price: 120, clearance: 0.02, status: "CLEARANCE" }),
+    lowes("L1234503", { name: "Lowes rug", price: 100, clearance: 40, status: "MARKDOWN", photoUrl: "https://evil.example/x.jpg" }),
+    { ...lowes("L1234504", { name: "Wrong chain", price: 10 }), store: HD },
+    { ...lowes("L1234505", { name: "Wrong listing", price: 10 }), itemId: "399000009", url: undefined },
+    { store: HD, sku: "1099000077", itemId: "399000077", name: "HD two cents", price: 50, clearance: 0.02, status: "CLEARANCE", observedAt: t, source: "homedepot_graphql_mediaPriceInventory" },
+  ] });
+  assert.deepEqual(r.issues.map((i) => i.line), [4, 5], JSON.stringify(r.issues));
+  const data = await post("deals"), made = buildDeals(data, n), get = (sku) => made.items.find((i) => i.sku === sku);
+  assert.equal(data.stores.filter((s) => s.store.startsWith("L")).length, 19);
+  const [lamp, saw, rug] = ["L1234501", "L1234502", "L1234503"].map(get);
+  assert.deepEqual([lamp.rows[0].kind, lamp.rows[0].pct, lamp.link, lamp.image], ["clearance", 75, "https://www.lowes.com/pd/Thing/1001234501", "https://mobileimages.lowes.com/productimages/a/b.jpg?size=pdhi"]);
+  assert.deepEqual([saw.rows[0].kind, saw.rows[0].now, saw.rows[0].score <= 90], ["cent", 2, true]);
+  assert.match(saw.rows[0].why[0], /\$0\.02/);
+  assert.deepEqual([rug.rows[0].markdown, rug.image], [true, null]);
+  assert.equal(get("1099000077").rows[0].kind, "clearance", "$0.02 at Home Depot is not a penny");
+  const only = (store) => pickDeals(made.items, { q: "", band: "all", sort: "profit", store }).cards;
+  assert.ok(only("lowes").length >= 3 && only("lowes").every((c) => c.rows.every((x) => x.store.startsWith("L"))));
+  assert.ok(only("homedepot").every((c) => c.rows.every((x) => !x.store.startsWith("L"))));
+  // A plain item number typed at a Lowe's store is understood, and $0.02 at the register confirms it.
+  const s = (await post("snapshot")).settings;
+  const log = await post("field-check", { zip: s.zip, radius: s.radius, store: L, sku: "1234501", method: "register", amount: "0.02", confirm: true });
+  assert.deepEqual([log.sku, log.cents], ["L1234501", 2]);
+  const after = buildDeals(await post("deals"), Date.now()).items.find((i) => i.sku === "L1234501").rows[0];
+  assert.deepEqual([after.kind, after.now, after.score], ["confirmed", 2, 100]);
+  assert.ok((await post("lookup", { query: "1234502", kind: "auto" })).list.some((p) => p.sku === "L1234502"));
+  const list = await post("scan-list", { stores: [L] }); assert.ok(list.skus.every((x) => x.startsWith("L")));
+  // A clearance price that disappears is a lead, never a claim.
+  await post("import", { scanner: "pennytool-6.3", rows: [lowes("L1234503", { name: "Lowes rug", price: null, clearance: null, status: "CLEARANCE", observedAt: new Date(n - 60000).toISOString() })] });
+  const gone = buildDeals(await post("deals"), Date.now()).items.find((i) => i.sku === "L1234503").rows[0];
+  assert.deepEqual([gone.kind, gone.pct], ["removed", null]); assert.ok(gone.score <= 90);
+}
+console.log("ok Lowe's stores, $0.02 floor, chain filter and register check");
+
 sql.close();

@@ -1,15 +1,14 @@
-import { cents, idOK, clean } from "../lib/engine.mjs";
+import { cents, idOK, clean, isFloor, isLowes, skuFor } from "../lib/engine.mjs";
 import { config, locate, ingest, record, notEmpty, one, q } from "./store.mjs";
 
 // A human records the result at the time of the check. Neither a photo nor a
 // scanner flag is sufficient to select the register outcome automatically.
 export async function capture(db, args) {
   const {zip,radius}=await config(db);
-  const {stores}=await locate(db,zip,radius);
-  const sku=clean(args.sku).replace(/^(\d{4})-(\d{3})-(\d{3})$/,"$1$2$3");
-  const store=clean(args.store);
+  const {stores}=await locate(db,zip,radius,null,true);
+  const store=clean(args.store), sku=skuFor(store,args.sku);
   notEmpty(zip===args.zip && radius===args.radius && stores.some(s=>s.store===store),"Check the current ZIP and store.");
-  notEmpty(idOK(sku)&&!/^0+$/.test(sku),"Use the six or ten digit store SKU.");
+  notEmpty(idOK(sku)&&!/^0+$/.test(sku)&&isLowes(sku)===isLowes(store),isLowes(store)?"Use the Lowe's item number on the shelf tag.":"Use the six or ten digit store SKU.");
   const name=clean(args.name,180);
   const amount=cents(args.amount), regular=cents(args.regular);
   const source=args.method;
@@ -26,7 +25,7 @@ export async function capture(db, args) {
   const saved=await ingest(db,[row],"auto",true,"field");
   notEmpty(!saved.issues.length,saved.issues[0]?.reason||"Could not record the check.");
   // A register observation is also a field verification. Never verify a label.
-  if(source==="register")await record(db,{store,sku,outcome:amount===1?"cent":"other",price:amount,note:"Owner register reading"});
+  if(source==="register")await record(db,{store,sku,outcome:isFloor(store,amount)?"cent":"other",price:amount,note:"Owner register reading"});
   return {sku,store,added:saved.added,observed:saved.observed,verified:source==="register",cents:amount};
 }
 

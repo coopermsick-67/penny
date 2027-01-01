@@ -5,7 +5,7 @@ import { importCsv } from "./importer.js";
 import { buildState } from "./state.js";
 import { LABEL_TYPES, toCents } from "./rules.js";
 import { categoryOf } from "./resale.js";
-import { STORE } from "./stores.js";
+import { STORE, floorOf } from "./stores.js";
 
 const read = (p) => readFileSync(new URL("../data/" + p, import.meta.url), "utf8");
 export const SEED_SCAN = "seed-scan-2026-12-31.csv";
@@ -48,10 +48,10 @@ export function openStore(path, clock = Date.now) {
     label({ store, sku, type, price }) {
       needItem(store, sku);
       if (!LABEL_TYPES.includes(type)) throw new UserError("Unknown label.");
-      let cents = type === "confirmed" || type.startsWith("associate") ? 1 : null;
+      let cents = type === "confirmed" || type.startsWith("associate") ? floorOf(store) : null;
       if (type === "rang_normal" || type === "tag_price") {
         cents = toCents(price);
-        if (Number.isNaN(cents) || (cents != null && cents <= 1)) throw new UserError("Enter the price you saw, like 18.03.");
+        if (Number.isNaN(cents) || (cents != null && cents <= floorOf(store))) throw new UserError("Enter the price you saw, like 18.03.");
       }
       // The score before this label is what calibration grades.
       const before = this.state().items.find((i) => i.store === store && i.sku === sku).score;

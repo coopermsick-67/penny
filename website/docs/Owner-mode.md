@@ -10,9 +10,11 @@ The default deployment reads your own dated scanner exports and field checks. No
 
 Clearance needs a regular and a clearance price from the same store record, at 50% off or more, rounded down. The penny score ranks leads from 0 to 90. Only a register check at that store gives 100. A normal ring gives 5. Profit is an estimate after a 13% fee. Sales you record are stored in the account, are part of the backup, and adjust estimates for similar items.
 
-**Update prices** has the scan steps, the file import, and held prices. A price is held when the scanned Home Depot listing number differs from the saved one. Compare both listings, then use or discard it. The Chrome scanner in `pennyscope/scan-connector` can send results straight to this site from a signed-in tab.
+**Update prices** has the scan steps, the file import, and held prices. A price is held when the scanned listing number differs from the saved one. Compare both listings, then use or discard it. The Chrome scanner in `pennyscope/scan-connector` can send results straight to this site from a signed-in tab.
 
-On its first start, this version applies `data/patch.mjs` once: register prices recovered from the owner's files and new photo locations. It fills gaps only and needs no database migration.
+**Lowe's** stores and item numbers start with L in files and the database, such as `L1664` and `L1234567`. Screens hide the L. The penny price is $0.02 there. Lowe's prices come from lowes.com for one store, so cards say Online price.
+
+On its first start, this version applies `data/patch.mjs` once: 19 Lowe's stores, register prices recovered from the owner's files and new photo locations. It fills gaps only and needs no database migration.
 
 Use **Log a price** for a newly checked label or register amount, even for a new SKU. For a shelf label, optional on-device OCR suggests an explicitly labeled SKU and a unique dollar amount. Review them before saving. A shelf price does not certify a register reading. Enter an exact store and the price per item. Use a new check to correct an earlier one. A previous purchase does not imply remaining stock.
 

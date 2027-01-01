@@ -1,6 +1,6 @@
 // Evidence for the Deals screen. Read-only except for sales, photos and held rows.
 import { all, one, q, put, uuid, notEmpty, config, locate, ingest } from "./store.mjs";
-import { DAY, clean, idOK } from "../lib/engine.mjs";
+import { DAY, FLOOR_SQL, clean, idOK, internetOK, linkOf } from "../lib/engine.mjs";
 import { categoryOf } from "../lib/resale.mjs";
 
 export const listSales = async (db) => (await all(db, "SELECT id,sku,at,payload FROM discovery_history WHERE kind='sale' ORDER BY at DESC LIMIT 5000"))
@@ -8,11 +8,11 @@ export const listSales = async (db) => (await all(db, "SELECT id,sku,at,payload 
 
 export async function deals(db, args) {
   const prefs = await config(db), now = Date.now();
-  const { stores } = await locate(db, args.zip || prefs.zip, Number(args.radius || prefs.radius), args.coords);
+  const { stores } = await locate(db, args.zip || prefs.zip, Number(args.radius || prefs.radius), args.coords, true);
   const scope = JSON.stringify(stores.map((s) => s.store));
   const found = await all(db, `SELECT store,sku,at,local,base,flag,status,aisle,bay,qty,stockAt,previous,issue,source FROM store_products
     WHERE store IN (SELECT value FROM json_each(?)) AND (
-      (at>=? AND at<=? AND issue IS NULL AND (flag=1 OR local=1 OR (local>1 AND local*2<=base) OR (status='CLEARANCE' AND local IS NULL AND previous>1)))
+      (at>=? AND at<=? AND issue IS NULL AND (flag=1 OR (local>0 AND local<=${FLOOR_SQL("store")}) OR (local>1 AND local*2<=base) OR (status='CLEARANCE' AND local IS NULL AND previous>1)))
       OR (store,sku) IN (SELECT store,sku FROM watchlists)
       OR (store,sku) IN (SELECT store,sku FROM verifications WHERE outcome IN ('cent','bought','other')))
     ORDER BY at DESC LIMIT 20001`, scope, now - 30 * DAY, now + 60000);
@@ -48,7 +48,7 @@ export async function sales(db, args) {
 // Price rows whose Home Depot listing number disagrees with the catalog wait here.
 export async function held(db, args) {
   if (args.sku) {
-    notEmpty(idOK(args.sku) && /^\d{9}$/.test(args.internet) && ["accept", "discard"].includes(args.action), "Choose a held item");
+    notEmpty(idOK(args.sku) && internetOK(args.internet) && ["accept", "discard"].includes(args.action), "Choose a held item");
     const rows = await all(db, "SELECT id,payload FROM discovery_history WHERE kind='held' AND sku=? AND code=?", args.sku, args.internet);
     notEmpty(rows.length, "This item is no longer held");
     if (args.action === "accept") {
@@ -56,7 +56,7 @@ export async function held(db, args) {
       await db.batch([
         q(db, "DELETE FROM product_identifiers WHERE kind='internet' AND sku=?", args.sku),
         q(db, "INSERT OR IGNORE INTO product_identifiers(sku,kind,code) VALUES(?,'internet',?)", args.sku, args.internet),
-        q(db, "UPDATE products SET internet=?,link=? WHERE sku=?", args.internet, "https://www.homedepot.com/p/" + args.internet, args.sku),
+        q(db, "UPDATE products SET internet=?,link=? WHERE sku=?", args.internet, linkOf(args.internet), args.sku),
       ]);
       const parsed = rows.map((r) => JSON.parse(r.payload));
       for (const channel of new Set(parsed.map((r) => r.channel))) {

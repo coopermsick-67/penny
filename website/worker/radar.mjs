@@ -1,6 +1,6 @@
 // Price evidence and leads have separate queries. The ranking never writes prices.
 import { q, put, config, locate, recentPrices, notEmpty } from "./store.mjs";
-import { DAY, H, clean } from "../lib/engine.mjs";
+import { DAY, H, FLOOR_SQL, clean, isFloor, floorText } from "../lib/engine.mjs";
 
 const windowDays = 7;
 const scopeSql = `WITH area AS (
@@ -24,12 +24,12 @@ checks AS (
       AND h.at BETWEEN b.t-30*86400000 AND a.at-1 AND h.local=a.previous
       AND h.trust IN ('local','scanner','import') AND h.base>h.local
     ) AS removed,
-    a.local>1 AND a.local*4<=a.base AS deep, a.local>1 AND a.local*2<=a.base AS half
+    a.local>${FLOOR_SQL("a.store")} AND a.local*4<=a.base AS deep, a.local>${FLOOR_SQL("a.store")} AND a.local*2<=a.base AS half
   FROM store_products a JOIN area USING(store) CROSS JOIN bounds b
   LEFT JOIN checks c ON c.sku=a.sku AND c.store=a.store AND c.rn=1
   WHERE a.at BETWEEN b.oldest AND b.t AND a.issue IS NULL
     AND coalesce(a.status,'') NOT IN ('REVIEW','AISLEBAY','INACTIVE','DELETED','RECALLED','BLOCKED','DISCONTINUED')
-    AND (a.local IS NULL OR a.local>1)
+    AND (a.local IS NULL OR a.local>${FLOOR_SQL("a.store")})
     AND (a.flag=1 OR (a.status='CLEARANCE' AND a.local IS NULL) OR (a.local>1 AND a.local*2<=a.base))
     AND NOT EXISTS (SELECT 1 FROM verifications v WHERE v.sku=a.sku AND v.store=a.store
       AND v.at BETWEEN a.at AND b.t AND v.outcome IN ('cent','bought','other','wrong'))
@@ -84,12 +84,12 @@ function options(stores,args) {
 // SQL performs the store comparison BEFORE the display filter. No network calls.
 export async function radar(db,args={},review=false) {
   const now=Date.now(), prefs=await config(db);
-  const {stores}=await locate(db,prefs.zip,prefs.radius);
+  const {stores}=await locate(db,prefs.zip,prefs.radius,null,true);
   const area={zip:prefs.zip,radius:prefs.radius,count:stores.length,first:stores[0]?.store};
   if(args.zip!=null)notEmpty(args.zip===area.zip && args.radius===area.radius,"Search area changed. Refresh the page.");
   const {kind,store,offset,sort,term}=options(stores,args);
   const ids=stores.map(s=>s.store), prices=await recentPrices(db,ids,now);
-  const exact=prices.filter(r=>r.cents===1).sort((a,b)=>b.observed-a.observed);
+  const exact=prices.filter(r=>isFloor(r.store,r.cents)).sort((a,b)=>b.observed-a.observed);
   const scope=JSON.stringify(ids), params=[scope,now,now-DAY,now-windowDays*DAY,now-12*H,
     JSON.stringify(exact.map(({sku,store})=>({sku,store})))];
   const limit=6;
@@ -127,7 +127,7 @@ export async function radar(db,args={},review=false) {
   let latest=same?previous:null;
   if(review) {
     const notes=alerts.map(r=>({id:["radar",r.store,r.sku,r.kind,r.at].join("-"),store:r.store,sku:r.sku,at:now,
-      message:r.kind==="removed"?"Clearance amount disappeared · recheck price":"One cent nearby · this store needs a check"}));
+      message:r.kind==="removed"?"Clearance amount disappeared · recheck price":floorText(r.store)+" nearby · this store needs a check"}));
     latest={...area,at:now,reviewed:saved.reduce((n,s)=>n+s.n,0),withHistory:saved.length,
       leads:totals.n,fresh:totals.fresh,exact:listed.length,priced:coverage.priced};
     const ops=[];

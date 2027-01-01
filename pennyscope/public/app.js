@@ -5,6 +5,11 @@ const money = (c) => (c == null ? "unknown" : "$" + (c / 100).toLocaleString("en
 const CLEARANCE = ["under1", "dollar", "c75", "c50"];
 const LABELS = { confirmed: "Rang $0.01", rang_normal: "Rang normal", not_found: "Not found", pulled: "Pulled", associate_cent: "Associate lookup $0.01", associate_not_found: "Lookup $0.01, not found", tag_price: "Tag price shown" };
 const SIGNALS = { cent: "Showed $0.01", fingerprint: "No clearance price shown", price_gone: "Clearance price missing", clearance: "Clearance price shown", normal: "Regular price", elsewhere: "Seen at another store only" };
+const isLowes = (id) => /^L/.test(id ?? "");
+const floor = (store) => (isLowes(store) ? "$0.02" : "$0.01");
+const at = (text, store) => text.replace("$0.01", floor(store));
+const plainId = (id) => String(id ?? "").replace(/^L(?=\d)/, "");
+const inStore = (store) => ui.store === "all" || store === ui.store || (ui.store === "lowes" && isLowes(store)) || (ui.store === "homedepot" && !isLowes(store));
 const SHOW = {
   hunt: ["Penny hunt list", (i) => i.band === "penny" && !i.archive.length],
   penny: ["All penny", (i) => i.band === "penny"],
@@ -51,7 +56,7 @@ document.addEventListener("error", (e) => { if (e.target.classList?.contains("pi
 function badges(i) {
   const b = (c, t) => `<span class="badge ${c}">${t}</span>`, off = i.pct == null ? "" : b("", `${i.pct}% OFF`);
   switch (i.band) {
-    case "penny": return b("b-penny", "PENNY $0.01") + (i.label === "confirmed" ? b("b-confirmed", "CONFIRMED") : b("b-finger", i.signal === "cent" ? "PRICE SEEN" : "FINGERPRINT"));
+    case "penny": return b("b-penny", isLowes(i.store) ? "2 CENTS $0.02" : "PENNY $0.01") + (i.label === "confirmed" ? b("b-confirmed", "CONFIRMED") : b("b-finger", i.signal === "cent" ? "PRICE SEEN" : "FINGERPRINT"));
     case "not_penny": return b("b-bad", "RANG NORMAL");
     case "under1": return b("b-penny", "UNDER $1") + off;
     case "dollar": return b("b-penny", "DOLLAR DEAL") + off;
@@ -62,7 +67,7 @@ function badges(i) {
 }
 function priceLine(i) {
   const retail = i.was == null ? "Retail unknown" : `Retail ${money(i.was)}`;
-  if (i.label === "confirmed") return `$0.01, retail ${money(i.was)}`;
+  if (i.label === "confirmed") return `${floor(i.store)}, retail ${money(i.was)}`;
   if (i.label === "rang_normal") { const l = labelsFor(i)[0]; return l?.price ? `Rang ${money(l.price)}` : `${retail}, rang normal`; }
   if (i.band === "penny") return `${retail}, scan to confirm`;
   if (i.verified) return `${money(i.now)}, was ${money(i.was)}`;
@@ -71,7 +76,7 @@ function priceLine(i) {
 }
 const labelsFor = (i) => S.labels.filter((l) => l.store === i.store && l.sku === i.sku).reverse();
 const stockText = (i) => (i.stock == null ? "Stock unknown" : `Stock ${i.stock}`);
-const allStores = () => ui.store === "all" || skuSearch();
+const allStores = () => ["all", "lowes", "homedepot"].includes(ui.store) || skuSearch();
 const skuSearch = () => /^[\d\s-]{5,}$/.test(ui.q.trim());
 
 function results() {
@@ -79,7 +84,7 @@ function results() {
   let r = S.items;
   if (q && skuSearch()) return r.filter((i) => i.sku.includes(digits) || (digits.length > 7 && (S.products[i.sku]?.upc.includes(digits) || S.products[i.sku]?.itemId === digits)))
     .sort((a, b) => (b.store === ui.store) - (a.store === ui.store) || rank(b) - rank(a) || b.score - a.score);
-  if (ui.store !== "all") r = r.filter((i) => i.store === ui.store);
+  r = r.filter((i) => inStore(i.store));
   if (q) { const words = q.split(/\s+/); r = r.filter((i) => i.band !== "none" && words.every((w) => i.name.toLowerCase().includes(w))); }
   else r = r.filter(ui.show ? SHOW[ui.show][1] : SEGS[ui.seg]);
   if (ui.exact) r = r.filter((i) => i.locExact);
@@ -117,7 +122,7 @@ addEventListener("popstate", closeSheet);
 
 const chip = (attr, val, on, text, n) => `<button type="button" class="chip" data-${attr}="${val}" aria-pressed="${on}">${esc(text)}${n == null ? "" : `<b>${n}</b>`}</button>`;
 function filterSheet() {
-  const here = S.items.filter((i) => ui.store === "all" || i.store === ui.store);
+  const here = S.items.filter((i) => inStore(i.store));
   return `<h3>Show</h3><div class="chips">${Object.entries(SHOW).map(([k, [t, f]]) => chip("show", k, ui.show === k, t, here.filter(f).length)).join("")}</div>
 <h3>Sort</h3><div class="chips">${Object.entries(SORTS).map(([k, [t]]) => chip("sort", k, ui.sort === k, t)).join("")}</div>
 <h3>Only</h3><div class="chips">${chip("only", "exact", ui.exact, "Exact aisle and bay")}${chip("only", "stock", ui.stock, "Known stock")}${chip("only", "fresh", ui.fresh, "Scanned within 7 days")}</div>
@@ -142,23 +147,23 @@ function barcode(u) {
 const resaleBox = (i) => {
   const r = i.resale;
   if (!r) return `<p class="note">No resale estimate. It needs a proven price and retail at this store.</p>`;
-  return `<dl class="kv"><dt>Resale score</dt><dd>${r.score} of 100</dd><dt>Estimated resale price</dt><dd>${money(r.price)}</dd><dt>Estimated profit after fees</dt><dd>${money(r.profit)}${i.band === "penny" ? " if it rings $0.01" : ""}</dd><dt>Estimated speed</dt><dd>${r.velocity}, ${r.days[0]} to ${r.days[1]} days</dd></dl>
+  return `<dl class="kv"><dt>Resale score</dt><dd>${r.score} of 100</dd><dt>Estimated resale price</dt><dd>${money(r.price)}</dd><dt>Estimated profit after fees</dt><dd>${money(r.profit)}${i.band === "penny" ? " if it rings " + floor(i.store) : ""}</dd><dt>Estimated speed</dt><dd>${r.velocity}, ${r.days[0]} to ${r.days[1]} days</dd></dl>
 <ul class="plain note">${r.why.map((w) => `<li>${esc(w)}</li>`).join("")}</ul>`;
 };
 function detail(key) {
   const i = find(key), p = S.products[i.sku] ?? {}, labs = labelsFor(i);
   return `<div class="big">${pic(i)}<div><p><b>${esc(i.name || "Name not captured")}</b></p><div class="badges">${badges(i)}</div><p class="price">${priceLine(i)}</p></div></div>
-<h3>${esc(storeName(i.store))}</h3><dl class="kv"><dt>Location</dt><dd>${esc(i.loc)}</dd><dt>Stock</dt><dd>${i.stock == null ? "Unknown" : i.stock}</dd><dt>Last seen</dt><dd>${i.age == null ? "Never scanned here" : when(i.lastSeen)}</dd><dt>SKU</dt><dd>${i.sku}</dd>${p.itemId ? `<dt>Internet number</dt><dd>${p.itemId}</dd>` : ""}${p.model ? `<dt>Model</dt><dd>${esc(p.model)}</dd>` : ""}${p.upc ? `<dt>UPC</dt><dd>${p.upc}</dd>` : ""}</dl>
+<h3>${esc(storeName(i.store))}</h3><dl class="kv"><dt>Location</dt><dd>${esc(i.loc)}</dd><dt>Stock</dt><dd>${i.stock == null ? "Unknown" : i.stock}</dd><dt>Last seen</dt><dd>${i.age == null ? "Never scanned here" : when(i.lastSeen)}</dd><dt>${isLowes(i.sku) ? "Lowe's item" : "SKU"}</dt><dd>${plainId(i.sku)}</dd>${p.itemId ? `<dt>Internet number</dt><dd>${plainId(p.itemId)}</dd>` : ""}${p.model ? `<dt>Model</dt><dd>${esc(p.model)}</dd>` : ""}${p.upc ? `<dt>UPC</dt><dd>${p.upc}</dd>` : ""}</dl>
 <h3>Penny score ${i.score} of 100</h3><p class="note">A ranking, not a proven chance. The register decides.</p>${i.archive.length ? `<p>Archived: ${i.archive.join(", ")}.</p>` : ""}<ul class="plain">${i.why.map((w) => `<li>${esc(w)}</li>`).join("")}</ul>
-${S.readOnly ? "" : `<h3>What happened at the register?</h3><div class="btns" data-key="${key}"><button type="button" class="btn" data-label="confirmed">Rang $0.01</button><button type="button" class="btn" data-label="rang_normal">Rang normal</button><button type="button" class="btn" data-label="not_found">Not found</button><button type="button" class="btn" data-label="pulled">Pulled</button><button type="button" class="btn" data-label="associate_cent">Lookup said $0.01</button><button type="button" class="btn" data-label="tag_price">Tag price shown</button></div>
+${S.readOnly ? "" : `<h3>What happened at the register?</h3><div class="btns" data-key="${key}"><button type="button" class="btn" data-label="confirmed">Rang ${floor(i.store)}</button><button type="button" class="btn" data-label="rang_normal">Rang normal</button><button type="button" class="btn" data-label="not_found">Not found</button><button type="button" class="btn" data-label="pulled">Pulled</button><button type="button" class="btn" data-label="associate_cent">Lookup said ${floor(i.store)}</button><button type="button" class="btn" data-label="tag_price">Tag price shown</button></div>
 <div class="fields"><label>Price you saw<input id="seen" inputmode="decimal" placeholder="18.03"></label></div>`}<p class="err" id="label-err" role="alert"></p>
-${labs.map((l) => `<div class="box"><h4>${LABELS[l.type]}${l.price > 1 ? " " + money(l.price) : ""}${S.readOnly ? "" : `<button type="button" class="btn" data-undo="label" data-id="${l.id}">Undo</button>`}</h4><span class="note">${when(l.at)}. ${esc(l.source)}</span></div>`).join("")}
+${labs.map((l) => `<div class="box"><h4>${at(LABELS[l.type], l.store)}${l.price > 2 ? " " + money(l.price) : ""}${S.readOnly ? "" : `<button type="button" class="btn" data-undo="label" data-id="${l.id}">Undo</button>`}</h4><span class="note">${when(l.at)}. ${esc(l.source)}</span></div>`).join("")}
 <h3>Compare stores</h3>${compare(i.sku)}
 <h3>Resale estimate</h3>${resaleBox(i)}
 ${S.readOnly ? "" : `<div class="fields" data-sale="${i.sku}"><label>Sold for<input id="sold" inputmode="decimal" placeholder="50"></label><label>Quantity<input id="qty" inputmode="numeric" value="1"></label><button type="button" class="btn" data-do="sale">Save sale</button></div>`}
 ${barcode(p.upc || "")}
-<h3>Proof</h3><dl class="kv"><dt>Signal</dt><dd>${SIGNALS[i.signal]}</dd>${i.verified ? `<dt>Was</dt><dd>${money(i.was)}</dd><dt>Now</dt><dd>${money(i.now)}</dd><dt>Both seen</dt><dd>${when(i.priceAt)}</dd>` : ""}<dt>Source</dt><dd>${esc(i.source)}</dd></dl>
-${S.readOnly ? "" : `<p><button type="button" class="btn" data-history="${key}">Scan history</button></p><div id="history"></div>${p.photo ? "" : `<p><label class="btn">Add exact photo<input type="file" accept="image/jpeg,image/png,image/webp" data-photo="${i.sku}" hidden></label></p><p class="note">Match SKU ${i.sku}${p.model ? " and model " + esc(p.model) : ""} on the product page first. No lookalikes.</p>`}`}`;
+<h3>Proof</h3><dl class="kv"><dt>Signal</dt><dd>${at(SIGNALS[i.signal], i.store)}</dd>${i.verified ? `<dt>Was</dt><dd>${money(i.was)}</dd><dt>Now</dt><dd>${money(i.now)}</dd><dt>Both seen</dt><dd>${when(i.priceAt)}</dd>` : ""}<dt>Source</dt><dd>${esc(i.source)}</dd></dl>
+${S.readOnly ? "" : `<p><button type="button" class="btn" data-history="${key}">Scan history</button></p><div id="history"></div>${p.photo ? "" : `<p><label class="btn">Add exact photo<input type="file" accept="image/jpeg,image/png,image/webp" data-photo="${i.sku}" hidden></label></p><p class="note">Match ${isLowes(i.sku) ? "item" : "SKU"} ${plainId(i.sku)}${p.model ? " and model " + esc(p.model) : ""} on the product page first. No lookalikes.</p>`}`}`;
 }
 function compare(sku) {
   const rows = S.items.filter((i) => i.sku === sku && i.signal !== "elsewhere");
@@ -173,8 +178,11 @@ function compare(sku) {
 
 const MORE = {
   scan: ["Scan center", () => `${S.readOnly ? "" : `<p><label class="btn main">Import scan CSV<input type="file" accept=".csv,text/csv" id="csv" hidden></label></p><p class="err" id="import-err" role="alert"></p>`}
-<h3>Run a scan</h3><ol class="plain"><li>In Chrome open chrome://extensions, turn on Developer mode, choose Load unpacked and pick the scan-connector folder inside PennyScope.</li><li>Sign in at homedepot.com.</li><li>Open the PennyScope button in the toolbar. Pick Penny and clearance, or Clearance only.</li><li>When it finishes, download the full results and import them here.</li></ol>
-<p class="note">If Home Depot refuses a request the scan stops and keeps what it has. Import that part, and press Resume later.</p>
+<h3>Set up once</h3><ol class="plain"><li>In Chrome open chrome://extensions and turn on Developer mode.</li><li>Choose Load unpacked and pick the scan-connector folder inside PennyScope. After an update, press the reload arrow on its card.</li></ol>
+<h3>Scan Home Depot</h3><ol class="plain"><li>Sign in at homedepot.com and keep the tab open.</li><li>Open the PennyScope button in the toolbar and press Scan Home Depot.</li><li>When it finishes, open Files and settings, download the full results and import them here.</li></ol>
+<h3>Scan Lowe's</h3><ol class="plain"><li>At lowes.com set My Store. One store is scanned at a time.</li><li>Press Scan Lowe's. It opens its own tab and reads the clearance pages slowly.</li><li>To cover more, open any Lowe's list page and press Add this page to the Lowe's scan.</li></ol>
+<p class="note">Lowe's shows online prices. Clearance in the store can be lower, so check the tag. $0.02 items rarely show online at all.</p>
+<h3>Keep scanning</h3><p class="note">In the scanner open Keep scanning, tick the stores and pick a wait. The computer and Chrome must stay on. If a store refuses a scan it stops, keeps what it has, and waits for Resume.</p>
 <h3>Imports</h3>${S.imports.map((m) => `<div class="box"><h4>${esc(m.filename)}</h4><p class="note">${when(m.imported_at)}. ${m.summary.rows} rows read, ${m.summary.verifiedRows} saved and checked.</p><p class="note">${summary(m.summary)}</p></div>`).join("")}`],
   route: ["Monday Route", () => {
     const r = S.route; if (!r) return `<p class="empty"><strong>No route yet</strong>It needs fresh penny leads. Import a new scan.</p>`;
@@ -182,7 +190,7 @@ const MORE = {
 <h3>How this is estimated</h3><ul class="plain note"><li>Your records: ${r.wins} of ${r.tries} leads rang $0.01, so each lead counts at ${Math.round(r.rate * 100)}% of its profit.</li><li>Drive time assumes 30 mph and roads 30% longer than a straight line from 45150. It is not live traffic.</li><li>5 minutes a lead, up to 12 leads a store.</li></ul>`; }],
   calibration: ["Register checks", () => { const c = S.calibration; return `<p>${c.measured ? "Accuracy is measured from " + c.scored + " scored checks." : `<b>Accuracy is not measured yet.</b> ${c.scored} of ${c.needed} scored checks.`}</p><dl class="kv"><dt>Rang $0.01</dt><dd>${c.hits}</dd><dt>Rang normal</dt><dd>${c.misses}</dd><dt>All labels</dt><dd>${c.total}</dd></dl>
 ${c.measured ? `<h3>By score</h3><dl class="kv">${c.bands.map((b) => `<dt>Score ${b.lo} to ${b.hi}</dt><dd>${b.hits + b.misses ? `${b.hits} of ${b.hits + b.misses} rang $0.01` : "No checks"}</dd>`).join("")}</dl>` : `<p class="note">Older checks have no score saved with them, so they do not count toward ${c.needed}. Only register scans count as right or wrong.</p>`}
-<h3>Your checks</h3>${[...S.labels].reverse().map((l) => `<div class="box"><h4>${LABELS[l.type]}${l.price > 1 ? " " + money(l.price) : ""}</h4><span class="note">${esc(l.name || l.sku)}, ${esc(storeName(l.store))}, ${when(l.at)}</span></div>`).join("")}`; }],
+<h3>Your checks</h3>${[...S.labels].reverse().map((l) => `<div class="box"><h4>${at(LABELS[l.type], l.store)}${l.price > 2 ? " " + money(l.price) : ""}</h4><span class="note">${esc(l.name || l.sku)}, ${esc(storeName(l.store))}, ${when(l.at)}</span></div>`).join("")}`; }],
   sales: ["Sold prices", () => `<p class="note">A recorded sale replaces the guess for that SKU. Two or more in a category move that category too. Add one from an item's Details.</p>${S.sales.map((s) => `<div class="box"><h4><span>${esc(s.name)}</span><span>${s.qty} at ${money(s.sold)}</span></h4><p class="note">${when(s.at)}. ${esc(s.source)}</p>${S.readOnly ? "" : `<button type="button" class="btn" data-undo="sale" data-id="${s.id}">Remove</button>`}</div>`).join("")}`],
   coverage: ["Coverage", () => { const c = S.coverage; return `<h3>Catalog</h3><dl class="kv"><dt>SKUs</dt><dd>${c.catalog.toLocaleString()}</dd><dt>Can be price checked</dt><dd>${c.mapped.toLocaleString()} (${Math.floor((c.mapped * 100) / c.catalog)}%)</dd></dl><p class="note">The limit is the Internet number. Home Depot prices by that, not by store SKU, and ${(c.catalog - c.mapped).toLocaleString()} SKUs do not have one yet. The scanner adds some after each finished scan, and adds more from product pages you capture.</p>
 <h3>Exact photos</h3><dl class="kv">${Object.entries(c.photos).map(([k, v]) => `<dt>${k}</dt><dd>${v.imaged} of ${v.total}</dd>`).join("")}</dl><h3>Photos still needed</h3><p class="note">${c.missingPhotos.length} SKUs. Run a scan or add one from Details.</p><div class="chips">${c.missingPhotos.map((s) => `<button type="button" class="chip" data-find="${s}">${s}</button>`).join("")}</div>`; }],
@@ -226,7 +234,7 @@ $("search").addEventListener("input", (e) => { ui.q = e.target.value; limit = 30
 
 try {
   await load();
-  $("store").innerHTML = `<option value="all">All 18 stores</option>` + S.stores.map((s) => `<option value="${s.id}">${esc(s.name)}, ${s.miles.toFixed(1)} mi</option>`).join("");
+  $("store").innerHTML = `<option value="all">All ${S.stores.length} stores</option>` + [["homedepot", "Home Depot"], ["lowes", "Lowe's"]].map(([k, t]) => { const list = S.stores.filter((s) => isLowes(s.id) === (k === "lowes")); return `<optgroup label="${t}"><option value="${k}">All ${list.length} ${t} stores</option>${list.map((s) => `<option value="${s.id}">${esc(s.name)}, ${s.miles.toFixed(1)} mi</option>`).join("")}</optgroup>`; }).join("");
   $("store").value = ui.store;
   render();
 } catch { $("list").innerHTML = `<p class="empty"><strong>PennyScope is not running</strong>Start it, then reload this page.</p>`; }

@@ -21,35 +21,67 @@ label { font-size: 12px; color: #aaa; display: block; margin: 8px 0 4px; }
 select { width: 100%; padding: 10px; background: #1c1c1c; color: #fff; border: 1px solid #333; border-radius: 9px; font-size: 14px; }
 input[type=number] { width: 64px; background: #1c1c1c; color: #fff; border: 1px solid #333; border-radius: 7px; padding: 5px; }
 #msg { font-size: 12px; color: #fdba74; min-height: 16px; margin-top: 6px; }
+details { border: 1px solid #333; border-radius: 10px; padding: 9px 11px; margin: 8px 0; background: #161616; }
+summary { cursor: pointer; font-weight: 700; font-size: 14px; }
+.check { display: flex; align-items: center; gap: 8px; color: #f5f5f5; font-size: 13px; margin: 10px 0; }
+.check input { width: 18px; height: 18px; }
+.small { color: #aaa; font-size: 12px; margin: 6px 0; line-height: 1.4; }
+.page { display: flex; align-items: center; gap: 8px; font-size: 13px; margin: 6px 0; } .page span { flex: 1; overflow-wrap: anywhere; }
+.page button { width: auto; margin: 0; padding: 7px 10px; font-size: 12px; }
 </style>
 </head>
 <body>
-<h2>PennyScope Scan Connector</h2>
-<div class="sub">18 stores near 45150. Scan, download, import in PennyScope.</div>
-<div id="counts">Loading catalog...</div>
+<h2>PennyScope Scan</h2>
+<div class="sub">Home Depot and Lowe's near 45150</div>
+<div id="counts">Loading...</div>
 <div id="status">Loading...</div>
 <div class="bar"><div id="fill"></div></div>
 <div id="meta"></div>
-<label for="mode">What to look for</label>
-<select id="mode"><option value="all">Penny and clearance</option><option value="clearance">Clearance 50%+ only</option></select>
-<button id="runDeep" class="primary">Run scan</button>
+<button id="runDeep" class="primary">Scan Home Depot</button>
+<button id="runLowes" class="primary">Scan Lowe's</button>
 <div class="row">
   <button id="pause">Pause</button>
   <button id="resume">Resume</button>
 </div>
-<button id="savePage">Save products on this page</button>
 <button id="sendSite">Send results to website</button>
-<button id="downloadNew">Download New Finds CSV</button>
-<button id="downloadFull">Download Full Results CSV</button>
-<label for="importText">Import SKUs, paste list or pick a file. 6 or 10 digit store SKUs only.</label>
-<textarea id="importText" placeholder="1014896259&#10;1010206761"></textarea>
-<div class="row">
-  <button id="importPaste">Import Pasted SKUs</button>
-  <button id="importFileBtn">Import SKU File</button>
-</div>
-<input type="file" id="importFile" accept=".txt,.csv" hidden>
-<label>Hunt threshold <input type="number" id="hunt" min="50" max="95" step="1"> score and up</label>
-<div id="msg"></div>
+<button id="savePage">Save products on this page</button>
+<div id="msg" role="status"></div>
+<details id="autoBox">
+  <summary>Keep scanning: <span id="autoState">off</span></summary>
+  <label class="check"><input type="checkbox" id="autoHd">Home Depot</label>
+  <label class="check"><input type="checkbox" id="autoLowes">Lowe's</label>
+  <label for="autoHours">Wait after each scan</label>
+  <select id="autoHours"><option value="1">1 hour</option><option value="2">2 hours</option><option value="4">4 hours</option><option value="6">6 hours</option><option value="12">12 hours</option><option value="24">24 hours</option></select>
+  <label class="check"><input type="checkbox" id="autoSend">Send new results to the website</label>
+  <div class="small" id="autoNext"></div>
+  <div class="small">Leave the computer on with Chrome open, signed in to homedepot.com, with PennyScope open in a tab. If a store refuses a scan, it stops until you click Resume. Longer waits are less likely to be refused.</div>
+</details>
+<details>
+  <summary>Lowe's pages to scan</summary>
+  <div class="small">First set My Store on lowes.com. One store is scanned at a time.</div>
+  <div id="lowesPages"></div>
+  <button id="addPage">Add this page to the Lowe's scan</button>
+</details>
+<details>
+  <summary>Add items to scan</summary>
+  <label for="importFor">Store</label>
+  <select id="importFor"><option value="hd">Home Depot SKUs, 6 or 10 digits</option><option value="lowes">Lowe's item numbers</option></select>
+  <label for="importText">Paste a list or pick a file</label>
+  <textarea id="importText" placeholder="1014896259&#10;1010206761"></textarea>
+  <div class="row">
+    <button id="importPaste">Add pasted items</button>
+    <button id="importFileBtn">Pick a file</button>
+  </div>
+  <input type="file" id="importFile" accept=".txt,.csv" hidden>
+</details>
+<details>
+  <summary>Files and settings</summary>
+  <button id="downloadNew">Download new finds CSV</button>
+  <button id="downloadFull">Download full results CSV</button>
+  <label for="mode">What to look for</label>
+  <select id="mode"><option value="all">Penny and clearance</option><option value="clearance">Clearance 50%+ only</option></select>
+  <label>Hunt threshold <input type="number" id="hunt" min="50" max="95" step="1"> score and up</label>
+</details>
 <script type="module" src="popup.js"></script>
 </body>
 </html>

@@ -14,7 +14,7 @@ import {
   FileText,
   TriangleAlert,
 } from "lucide-react";
-import { labels, gtin, typed, outcomes, cents } from "../lib/engine.mjs";
+import { labels, gtin, typed, outcomes, outcomeText, floorOf, floorText, isLowes, plainId, cents } from "../lib/engine.mjs";
 export const num = (n) => Number(n || 0).toLocaleString("en-US");
 export const usd = (v) => (v == null ? "Unknown" : "$" + (v / 100).toFixed(2));
 export const date = (t) =>
@@ -38,7 +38,7 @@ export function ago(t) {
         ? Math.floor(m / 60) + "h ago"
         : Math.floor(m / 1440) + "d ago";
 }
-export const place = (s) => s.name + " #" + s.store;
+export const place = (s) => s.name + " #" + plainId(s.store);
 export const loc = (r) =>
   r.aisle ? r.aisle + (r.bay ? " / " + r.bay : "") : "Unknown";
 export async function post(route, data = {}) {
@@ -240,13 +240,13 @@ export function Scanner({ stores, initial, open, toast, add }) {
     show(null);
     if (!s.trim()) return;
     const parsed = typed(s, k);
-    if (!parsed)
+    if (!parsed && !(k === "auto" && /^\d{3,8}$/.test(s.trim())))
       return toast("Check the identifier type and barcode checksum.");
     setBusy(true);
     try {
       let a = await post("lookup", {
         query: s,
-        kind: k === "auto" ? parsed[0] : k,
+        kind: k,
       });
       show(a.list);
       if (a.list.length === 1 && store) open(a.list[0].sku, store);
@@ -380,7 +380,7 @@ export function Scanner({ stores, initial, open, toast, add }) {
               onClick={() => open(p.sku, store)}
             >
               <Photo r={p} />
-              {p.name || p.sku} · {p.sku}
+              {p.name || plainId(p.sku)} · {plainId(p.sku)}
             </button>
           ))
         ))}
@@ -402,8 +402,8 @@ export function Verify({ item, save, toast }) {
       lock.current = true;
       block(true);
       let paid = type === "other" ? cents(price) : null;
-      if (type === "other" && !(paid > 1))
-        throw Error("Enter the actual price above $0.01");
+      if (type === "other" && !(paid > floorOf(item.store)))
+        throw Error("Enter the actual price above " + floorText(item.store));
       let file = image ? (await post("receipt", image)).file : null;
       await save({
         sku: item.sku,
@@ -448,16 +448,16 @@ export function Verify({ item, save, toast }) {
   return (
     <form className="stack" onSubmit={submit}>
       <strong>
-        Store #{item.store} · SKU {item.sku}
+        Store #{plainId(item.store)} · {isLowes(item.sku) ? "Item" : "SKU"} {plainId(item.sku)}
       </strong>
       <p>{item.name}</p>
       <label>
         What happened?
         <select required value={type} onChange={(e) => set(e.target.value)}>
           <option value="" disabled>Choose the result</option>
-          {Object.entries(outcomes).map(([k, v]) => (
+          {Object.keys(outcomes).map((k) => (
             <option value={k} key={k}>
-              {v}
+              {outcomeText(k, item.store)}
             </option>
           ))}
         </select>

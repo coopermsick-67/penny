@@ -11,7 +11,10 @@
 //   reported: cents from a report that is not proven at this store.
 //   label: latest register label at this store, or null.
 
+import { isLowes } from "./stores.js";
+
 export const DAY = 86400000;
+const floorText = (store) => (isLowes(store) ? "$0.02" : "$0.01");
 export const MIN_HUNT_RETAIL = 2000;
 export const HUNT_SCORE = 60;
 export const FRESH_DAYS = 7;
@@ -89,11 +92,12 @@ const PULL = /refrigerator|freezer|\bwasher\b|\bdryer\b|dishwasher|wall oven|gas
  * ctx: { pennyElsewhere, confirmedElsewhere, rangNormalElsewhere, normalElsewhere, hadClearancePrice }
  */
 export function pennyScore(i, ctx, now) {
-  if (i.label === "confirmed") return { score: 100, why: ["Rang $0.01 at this store's register"] };
+  const floor = floorText(i.store), chain = isLowes(i.store) ? "Lowe's" : "Home Depot";
+  if (i.label === "confirmed") return { score: 100, why: ["Rang " + floor + " at this store's register"] };
   if (i.label === "rang_normal") return { score: 5, why: ["Rang normal price at this store's register"] };
   const why = [];
   let s = { cent: 78, fingerprint: 55, price_gone: 35, elsewhere: 10, normal: 1, clearance: 8 }[i.signal] ?? 1;
-  const names = { cent: "Home Depot showed $0.01 here", fingerprint: "Clearance status with no price shown here", price_gone: "Clearance price missing, weak signal", elsewhere: "Reported at another store only", normal: "Regular price here", clearance: "Clearance price still shown, not a penny now" };
+  const names = { cent: `${chain} showed ${floor} here`, fingerprint: "Clearance status with no price shown here", price_gone: "Clearance price missing, weak signal", elsewhere: "Reported at another store only", normal: "Regular price here", clearance: "Clearance price still shown, not a penny now" };
   why.push(`${names[i.signal] ?? "No signal"}: start at ${s}`);
   const add = (n, t) => { if (n) { s += n; why.push(`${n > 0 ? "+" : ""}${n} ${t}`); } };
   if (i.signal === "clearance" && isPair(i.was, i.now)) add(Math.floor(pctOff(i.was, i.now) / 5), `${pctOff(i.was, i.now)}% off already`);
@@ -116,7 +120,7 @@ export function pennyScore(i, ctx, now) {
   if (i.label === "not_found" || i.label === "associate_not_found") cap(15, "not found at this store");
   if (i.label === "pulled") cap(10, "pulled from the shelf at this store");
   if (i.label === "tag_price") cap(35, "a tag price was showing");
-  if (i.label === "associate_cent") add(15, "an associate lookup showed $0.01");
+  if (i.label === "associate_cent") add(15, "an associate lookup showed " + floor);
   if (PULL.test(i.name || "")) cap(55, "large items are usually pulled before sale");
   if (!isPennySignal(i) && i.label !== "associate_cent") cap(i.signal === "elsewhere" ? 40 : 50, "no penny signal at this store");
   cap(90, "no register confirmation at this store");

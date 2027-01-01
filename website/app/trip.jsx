@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Download, FileDown, Navigation, Printer } from "lucide-react";
 import { Empty, Photo, csv, date, download } from "./common";
 import { directions } from "./geo";
-import { dollars, priceText } from "./browse";
+import { dollars, priceText, skuText } from "./browse";
 import { isPenny, pctOff, placeText } from "../lib/deals.mjs";
 import { kOf, miles } from "../lib/engine.mjs";
 
@@ -34,7 +34,7 @@ export function Trip({ built, stores, center, cost, watch, open, check, toast })
     const doc = document.implementation.createHTMLDocument("PennyScope trip"), add = (t, v) => { const e = doc.createElement(t); e.textContent = v; doc.body.append(e); return e; };
     add("style", "body{font:18px system-ui;max-width:700px;margin:24px auto;padding:1em}h2{margin-top:2em}label{display:block;padding:12px 0;border-bottom:1px solid #aaa}input{width:22px;height:22px}");
     add("h1", "PennyScope trip"); add("p", date(Date.now()) + ". Recheck every price in the store.");
-    for (const s of path) { add("h2", s.name + " #" + s.store); add("p", s.address + ", " + s.city + " " + s.state); for (const r of s.a) { const l = doc.createElement("label"), i = doc.createElement("input"); i.type = "checkbox"; l.append(i, " " + placeText(r) + ". SKU " + r.sku + ". " + (r.name || "") + ". " + priceText(r, r.retail)); doc.body.append(l); } }
+    for (const s of path) { add("h2", s.name + " #" + s.store); add("p", s.address + ", " + s.city + " " + s.state); for (const r of s.a) { const l = doc.createElement("label"), i = doc.createElement("input"); i.type = "checkbox"; l.append(i, " " + placeText(r) + ". " + skuText(r.sku) + ". " + (r.name || "") + ". " + priceText(r, r.retail)); doc.body.append(l); } }
     try { localStorage.setItem("mac-trip", JSON.stringify(path.map(({ store, name }) => ({ store, name })))); keep(path); } catch {}
     download("PennyScope-trip.html", "<!DOCTYPE html>" + doc.documentElement.outerHTML, "text/html");
     toast("Trip file saved. Open it on your phone, no signal needed.");
@@ -67,7 +67,7 @@ export function Trip({ built, stores, center, cost, watch, open, check, toast })
           {s.a.map((r) => (
             <div key={r.sku} className="tripline">
               <Photo r={r} />
-              <button className="left grow" onClick={() => open(r.sku, s.store)}><b>{r.name || "SKU " + r.sku}</b><small>{placeText(r)} · {priceText(r, r.retail)}</small></button>
+              <button className="left grow" onClick={() => open(r.sku, s.store)}><b>{r.name || skuText(r.sku)}</b><small>{placeText(r)} · {priceText(r, r.retail)}</small></button>
               <div className="row noprint">{[["found", "Found"], ["miss", "Not found"]].map(([v, t]) => <button key={v} className="secondary" aria-pressed={r.visit === v} disabled={r.visit === v} onClick={() => check({ store: r.store, sku: r.sku, mi: r.mi, outcome: v })}>{t}</button>)}</div>
             </div>
           ))}

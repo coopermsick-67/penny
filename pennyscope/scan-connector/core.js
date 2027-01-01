@@ -10,7 +10,7 @@
 //   Aisle and bay are never invented.
 // - Suspect online aggregate stock shows as Stock unknown.
 
-export const CSV_HEADER = "store,sku,itemId,name,price,clearance,status,penny,aisle,stockQty,pickupQty,availability,isInStock,isLimitedQuantity,flagPennyFingerprint,flag50PlusUnder2,flagDeep75,pctOff,stage,confidence,confidenceBand,confidenceReasons,stockSource,stockLocationId,rawPickupQty,deliveryFulfillable,pickupFulfillable,observedAt,source,aisleObservedAt,aisleSource,score,category,isNew,transition,feedback,locationLabel,registerEstimate,huntList,pullRisk,trajectory,feedbackPrice,lastSeenAgeDays,band,discountPct,wasPrice,nowPrice,retailPrice,priceVerified,clearanceBand,model,upc,photoUrl";
+export const CSV_HEADER = "store,sku,itemId,name,price,clearance,status,penny,aisle,stockQty,pickupQty,availability,isInStock,isLimitedQuantity,flagPennyFingerprint,flag50PlusUnder2,flagDeep75,pctOff,stage,confidence,confidenceBand,confidenceReasons,stockSource,stockLocationId,rawPickupQty,deliveryFulfillable,pickupFulfillable,observedAt,source,aisleObservedAt,aisleSource,score,category,isNew,transition,feedback,locationLabel,registerEstimate,huntList,pullRisk,trajectory,feedbackPrice,lastSeenAgeDays,band,discountPct,wasPrice,nowPrice,retailPrice,priceVerified,clearanceBand,model,upc,photoUrl,url";
 
 export const DEFAULT_SETTINGS = {
   enabledStores: ["3844","3812","3832","3813","2323","3823","3821","3868","3814","2324","3822","3861","2306","3863","3857","3854","3855","3856"],
@@ -130,6 +130,8 @@ export function stageOf(row) {
   if (isReviewRow(row)) return "review";
   const price = num(row.price), clearance = num(row.clearance);
   if (clearance === 0.01 || price === 0.01) return "cent";
+  // Lowe's usually ends at two cents.
+  if (/^L/.test(row.store || "") && ((clearance != null && clearance <= 0.02) || (price != null && price <= 0.02))) return "cent";
   if (row.penny && clearance == null) return "penny";
   const status = String(row.status || "").toUpperCase();
   if (status === "CLEARANCE" && clearance == null) return "price_gone";
@@ -609,7 +611,7 @@ export function rowsToCsv(rows, feedbackByKey = {}, opts = {}) {
       r.score, r.category || "", r.isNew ? "true" : "false", r.transition || "",
       r.feedback || "", locationLabel(r), registerEstimate(r, r.feedback || ""),
       r.huntList || "watch", r.pullRisk || "", r.trajectory || "", r.feedbackPrice ?? "", r.lastSeenAgeDays ?? "", bandOf(r), verifiedPricePair(r) ? verifiedPricePair(r).pct : "", verifiedPricePair(r) ? verifiedPricePair(r).was : "", num(r.clearance) ?? (stageOf(r)==="cent" ? 0.01 : ""), num(r.price) ?? "", verifiedPricePair(r) ? "true" : "false", bandOf(r),
-      r.model || "", r.upc || "", r.photoUrl || ""
+      r.model || "", r.upc || "", r.photoUrl || "", r.url || ""
     ].map(csvCell).join(","));
   }
   return lines.join("\n") + "\n";

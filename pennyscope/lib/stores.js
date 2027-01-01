@@ -1,4 +1,4 @@
-// The 18 tracked stores. Distances are straight-line miles from the ZIP 45150 point.
+// 18 Home Depots and 19 Lowe's. Lowe's numbers carry an L so they never mix. Distances are straight-line miles from the ZIP 45150 point.
 const row = (id, name, address, miles, lat, lon) => ({ id, name, address, miles, lat, lon });
 export const STORES = [
   row("3844", "Milford", "1094 State Hwy 28, Milford, OH 45150", 3.2, 39.19759, -84.23361),
@@ -19,7 +19,30 @@ export const STORES = [
   row("3854", "Centerville", "5860 Wilmington Pike, Centerville, OH 45459", 34.6, 39.65826, -84.10883),
   row("3855", "Beavercreek", "3775 Presidential Dr, Fairborn, OH 45324", 43.0, 39.77629, -84.06963),
   row("3856", "Trotwood", "5200 Salem Ave, Dayton, OH 45426", 44.5, 39.8192, -84.28211),
+  row("L1664", "Lowe's Milford", "5694 Romar Dr, Milford, OH 45150", 2.1, 39.18804, -84.25849),
+  row("L1160", "Lowe's Eastgate", "618 Mount Moriah Dr, Cincinnati, OH 45245", 7.6, 39.06565, -84.28819),
+  row("L0542", "Lowe's Mason", "9380 S Mason Montgomery Rd, Mason, OH 45040", 10.3, 39.30087, -84.31465),
+  row("L1585", "Lowe's Norwood", "5385 Ridge Ave, Cincinnati, OH 45213", 10.5, 39.17032, -84.4256),
+  row("L2853", "Lowe's South Lebanon", "575 Corwin Nixon Blvd, South Lebanon, OH 45065", 14.6, 39.37801, -84.22121),
+  row("L0760", "Lowe's Springdale", "505 E Kemper Rd, Cincinnati, OH 45246", 14.9, 39.28733, -84.46118),
+  row("L2649", "Lowe's West Chester", "7975 Tylersville Square Rd, West Chester, OH 45069", 15.2, 39.35464, -84.37818),
+  row("L1071", "Lowe's Highland Heights", "2369 Alexandria Pike, Highland Heights, KY 41076", 15.3, 39.01753, -84.44093),
+  row("L0534", "Lowe's Colerain", "10235 Colerain Ave, Cincinnati, OH 45251", 21.0, 39.26129, -84.60346),
+  row("L2338", "Lowe's Western Hills", "6150 Harrison Rd, Cincinnati, OH 45247", 22.5, 39.18394, -84.64979),
+  row("L0303", "Lowe's Middletown", "3125 Towne Blvd, Middletown, OH 45044", 23.0, 39.48949, -84.33046),
+  row("L0554", "Lowe's Florence", "4800 Houston Rd, Florence, KY 41042", 25.5, 38.98721, -84.647),
+  row("L0168", "Lowe's Hamilton", "1495 Main St, Hamilton, OH 45013", 26.6, 39.42682, -84.59732),
+  row("L0298", "Lowe's Wilmington", "1175 Rombach Ave, Wilmington, OH 45177", 29.8, 39.44799, -83.80872),
+  row("L2343", "Lowe's Hillsboro", "107 Careytown Rd, Hillsboro, OH 45133", 32.7, 39.22769, -83.62526),
+  row("L0203", "Lowe's Dayton Mall", "2900 Martins Dr, Dayton, OH 45449", 34.4, 39.6638, -84.23826),
+  row("L2522", "Lowe's Lawrenceburg", "970 W Eads Pkwy, Lawrenceburg, IN 47025", 35.3, 39.084, -84.88057),
+  row("L0089", "Lowe's Beavercreek", "2850 Centre Dr, Fairborn, OH 45324", 43.0, 39.77281, -84.04953),
+  row("L0781", "Lowe's Huber Heights", "8421 Old Troy Pike, Huber Heights, OH 45424", 49.4, 39.8777, -84.13688),
 ];
+export const isLowes = (id) => /^L/.test(id ?? "");
+/** Where each chain usually ends: 1 cent at Home Depot, 2 cents at Lowe's. */
+export const floorOf = (store) => (isLowes(store) ? 2 : 1);
+export const isFloor = (store, c) => c > 0 && c <= floorOf(store);
 export const STORE = new Map(STORES.map((s) => [s.id, s]));
 
 export function milesBetween(a, b) {

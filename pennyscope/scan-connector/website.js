@@ -1,7 +1,7 @@
 // Sends saved scan rows to your private PennyScope website, in your signed-in tab.
 // Only the fields listed here leave the extension.
 export const TRACKER_ORIGIN = 'https://mac-penny-intelligence-v8.coopdogg67.chatgpt.site';
-const FIELDS = ['store','sku','itemId','name','price','clearance','status','penny','aisle','stockQty','pickupQty','availability','stockSource','stockLocationId','observedAt','source','aisleObservedAt','aisleSource','deliveryFulfillable','pickupFulfillable'];
+const FIELDS = ['store','sku','itemId','name','price','clearance','status','penny','aisle','stockQty','pickupQty','availability','stockSource','stockLocationId','observedAt','source','aisleObservedAt','aisleSource','deliveryFulfillable','pickupFulfillable','brand','model','url','photoUrl'];
 export function syncRows(rows, cutoff = 0, now = Date.now()) {
   return rows.filter(r => {
     const observed = Date.parse(r.observedAt || '');
@@ -31,11 +31,11 @@ export async function transferRows(rows, postBatch, onProgress = () => {}) {
 }
 
 // Deals first, then one row per other product so the website can learn its name.
-export function rowsToSend(state, deals) {
+export function rowsToSend(state, deals, cutoff = 0) {
   const have = new Set(deals.map(r => r.sku)), names = [];
   for (const r of [...state].sort((a, b) => String(b.observedAt).localeCompare(String(a.observedAt))))
     if (r.status !== 'AISLEBAY' && r.name && !have.has(r.sku)) { have.add(r.sku); names.push(r); }
-  return syncRows([...deals, ...names]);
+  return syncRows([...deals, ...names], cutoff);
 }
 
 // Runs in the tracker tab, so the origin check must stay inside this function.

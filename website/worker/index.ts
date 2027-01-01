@@ -10,7 +10,7 @@ const securityPolicy = (nonce: string) =>
     "default-src 'self'",
     `script-src 'self' 'nonce-${nonce}' 'wasm-unsafe-eval'`,
     "style-src 'self' 'unsafe-inline'",
-    "img-src 'self' data: blob:",
+    "img-src 'self' data: blob: https://images.thdstatic.com https://mobileimages.lowes.com",
     "media-src 'self' blob:",
     "font-src 'self'",
     "connect-src 'self'",
