@@ -1,3 +1,5 @@
+import {productRows, splitResponse} from "../lib/observations.mjs";
+export {productRows};
 import { communityStatus, syncCommunity } from "./community.mjs";
 import {all,one,q,config,locate,ingest,put,recentPrices} from "./store.mjs";
 const listURL="https://pennypinchinmom.com/home-depot-penny-list/";
@@ -44,31 +46,6 @@ export async function addNational(db,items){
   await put(db,"discovery_history",rows.map(({sku,at})=>({id:"national-"+sku,sku,at,source:listURL,code:sku,kind:"national",payload:"{}"})),
     "ON CONFLICT(id) DO UPDATE SET at=excluded.at WHERE excluded.at>discovery_history.at").run();
   return result.added;
-}
-export function productRows(products,requested,store,observedAt){
-  const known=new Map(requested.map(p=>[p.internet,p.sku]));
-  const rows=[];
-  for(const p of products){
-    const sku=String(p?.identifiers?.storeSkuNumber||""),itemId=String(p?.itemId||"");
-    if(!sku||known.get(itemId)!==sku||!p.pricing||!p.fulfillment) continue;
-    const price=p.pricing.value,clearance=p.pricing.clearance?.value??null;
-    if(!(price>0)&&!(clearance>0))continue;
-    const options=p.fulfillment.fulfillmentOptions||[];
-    if(!Array.isArray(options))continue;
-    const anchors=options.filter(o=>o?.type==="pickup").flatMap(o=>o.services||[]).flatMap(s=>s?.locations||[])
-      .filter(l=>l?.isAnchor===true&&!/warehouse|distribution|online|dc/i.test(l.type||""));
-    if(anchors.some(l=>String(l.locationId).padStart(4,"0")!==store))continue;
-    const pickup=anchors[0];
-    const inv=pickup?.inventory,qty=inv?.quantity;
-    const stockQty=Number.isInteger(qty)&&qty>=0&&qty<=250&&!inv.isOutOfStock&&!inv.isUnavailable?qty:null;
-    const status=p.fulfillment.anchorStoreStatusType;
-    const delivery=options.some(o=>o?.type==="delivery"&&o.fulfillable===true);
-    rows.push({sku,itemId,store,name:p.identifiers.productLabel,observedAt,price,clearance,status,
-      source:"PennyScope store lookup",stockQty,stockSource:pickup?"pickup_anchor":"unknown",stockLocationId:pickup?store:"",
-      availability:inv?.isOutOfStock?"out_of_stock":inv?.isUnavailable?"unavailable":inv?.isInStock?"in_stock":"unknown",
-      penny:status==="CLEARANCE"&&clearance==null&&(delivery||stockQty>0),deliveryFulfillable:delivery});
-  }
-  return rows;
 }
 export async function cloudScan(db,env={}){
   const now=Date.now(),prefs=await config(db);
@@ -206,18 +183,17 @@ async function lookupStore(store,items,result){
     const data=await response.json().catch(()=>null);
     const {code,message}=diagnosis(data);
     const reason=code+" "+message;
-    const errors=errorsOf(data),products=data?.data?.products;
-    const globalError=errors.some(e=>e?.path?.[0]!=="products"||!Number.isInteger(e.path[1])||e.path[1]<0||e.path[1]>=products?.length);
+    const parsed=splitResponse(response.status,data);
     if([401,403,429].includes(response.status)||/forbidden|access denied|unauthori|rate.limit|authenticat|blocked|too many requests/i.test(reason)){
       result.hold=Date.now()+24*H;
       throw Error("Store access restricted (HTTP "+response.status+"). Paused for 24 hours.");
     }
     if(query===QUERY && [200,400].includes(response.status) && /cannot query field|unknown field|validation.failed/i.test(reason))continue;
-    if(!response.ok||!Array.isArray(products)||globalError||response.status===206&&!errors.length){
-      if(response.status===206||globalError||!response.ok)result.stop=true;
+    if(!parsed){
+      result.stop=true;
       throw Error(["HTTP "+response.status,code,message||"No usable product data"].filter(Boolean).join(" · "));
     }
-    return {products,invalid:new Set(errors.map(e=>e.path[1])),partial:response.status===206};
+    return parsed;
   }
 }
 async function readFeed(db,env,result,stores){

@@ -2,6 +2,7 @@
 import {strict as assert} from 'node:assert';
 import {createElement} from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
+import {Panel} from "../app/radar.jsx";
 import {CloudResults} from '../app/cloud.jsx';
 import {connect} from './sqlite.mjs';
 import {handle} from '../worker/api.mjs';
@@ -12,6 +13,14 @@ if(process.argv.includes('--read-only')){
   let response='';
   for await(const data of process.stdin)response+=data;
   const status=JSON.parse(response);
+  if(status.mode==="owner"){
+    const output=renderToStaticMarkup(createElement(Panel,{data:status}));
+    for(const r of status.page.rows)assert(output.includes(r.sku));
+    assert(output.includes("What to recheck"));
+    console.log("Rendered owner scope",status.area.count,"stores",status.page.rows.length,"cards");
+    sql.close();
+    process.exit(0);
+  }
   const view=page(status);
   for(const row of status.community.reports.slice(0,6)){
     assert(view.includes(row.store));
@@ -26,7 +35,7 @@ if(process.argv.includes('--read-only')){
 
 async function post(route,body={}){
   const req=new Request('https://local.invalid/api/'+route,{method:'POST',headers:{'Content-Type':'application/json','X-MAC':'v8'},body:JSON.stringify(body)});
-  const res=await handle(req,{DB,MAC_FEED_URL:'https://prices.invalid/feed'});
+  const res=await handle(req,{DB,PENNYSCOPE_SOURCE_MODE:"authorized-external",MAC_FEED_URL:'https://prices.invalid/feed'});
   const data=await res.json();
   assert.equal(res.status,200,data.error);
   return data;

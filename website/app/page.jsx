@@ -1,5 +1,6 @@
 "use client";
 import Cloud from "./cloud";
+import PriceRadar from "./radar";
 import Discovery from "./discovery";
 import { useState, useEffect, useMemo, useRef } from "react";
 import {
@@ -741,11 +742,12 @@ export default function App() {
     case 0:
       content = (
         <>
+          {d.ownerSources ? <PriceRadar key={d.settings.zip+"/"+d.settings.radius} d={d} open={open} reload={()=>load()} upload={()=>go(6)}/> : <>
           <Cloud key={d.settings.zip+"/"+d.settings.radius} d={d} open={open} reload={()=>load()}/>
-          <details className="panel pad"><summary>Optional desktop scanner</summary><Discovery key={d.settings.zip+"-"+d.settings.radius} d={d} open={open} reload={()=>load()} gps={!!coords.current} area={area}/></details>
+          <details className="panel pad"><summary>Optional desktop scanner</summary><Discovery key={d.settings.zip+"-"+d.settings.radius} d={d} open={open} reload={()=>load()} gps={!!coords.current} area={area}/></details></>}
           <section className="panel pad stack" aria-label="Price coverage">
             <div className="between wrap">
-              <div><h2>Price coverage</h2><small>{d.feedConfigured ? "A price feed is configured. Check its status in Data Sources." : "Includes saved evidence from all sources. Check Local penny reports for the latest attempt."}</small></div>
+              <div><h2>Price coverage</h2><small>{d.feedConfigured ? "A price feed is configured. Check its status in Data Sources." : "Counts cover the area selected on the map. The radar uses your saved ZIP."}</small></div>
               <button className="secondary" onClick={() => go(6)}><Upload /> Import scanner export</button>
             </div>
             <div className="fields">
@@ -943,7 +945,7 @@ export default function App() {
                     Clearance: s.sales,
                     "New pairs · 24h": s.discovered || 0,
                     "Coverage · 24h":
-                      (((s.fresh || 0) / d.catalog.n) * 100).toFixed(2) + "%",
+                      (((s.fresh || 0) / Math.max(1,d.catalog.n)) * 100).toFixed(2) + "%",
                     "Local prices · 24h": s.prices || 0,
                     "Positive pickup · 12h": s.stocked || 0,
                     "Last observation": ago(s.last),
@@ -1217,7 +1219,7 @@ export default function App() {
               </select>
             </label>
             <p>
-              The 7 AM Eastern task runs a daily review even when PennyScope is closed.
+              The private hosted task reviews saved records each morning at 7 AM Eastern. Standalone installs need their own schedule.
               Optional intervals run while this tab is visible and check for
               missed intervals on return. A review cannot access registers.
             </p>
@@ -1307,7 +1309,7 @@ export default function App() {
               </p>
             </div>
             <div className="row actions">
-              {[0, 3, 13].includes(page) && (
+              {[0, 3, 13].includes(page) && !(page===0 && d.ownerSources) && (
                 <>
                   <button className="secondary import" onClick={() => go(6)}>
                     <Upload />
@@ -1416,7 +1418,7 @@ export default function App() {
               </h3>
               <p>
                 Review existing observations, detect changes and show missing
-                coverage. {d.feedConfigured ? "A feed is configured and may add records." : "Use Scan now on the dashboard to request fresh evidence."}
+                coverage. {d.feedConfigured ? "A feed is configured and may add records." : "Import a new scan or log a price to add evidence."}
               </p>
               <button className="primary" onClick={() => review()}>
                 <ScanLine />

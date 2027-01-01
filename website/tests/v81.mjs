@@ -29,6 +29,9 @@ assert.equal(outcome.issues[0].line,1);
 assert.equal(outcome.observed,1);
 assert.equal((await one(db,'SELECT internet FROM products WHERE sku=?',sku)).internet,'900000001');
 assert.equal((await one(db,'SELECT internet FROM products WHERE sku=?',other)).internet,'900000003');
+// This fixture also runs with a directory-only seed. Keep one catalog ID
+// deliberately without a local price, independent of private scan history.
+await ingest(db,[{sku:"0000071236",name:"Unobserved fixture"}]);
 const snap = await snapshot(db,{zip:'45150',radius:50});
 const stats = snap.stats.find(x=>x.store==='3844');
 const n = await one(db,'SELECT count(*) n FROM store_products WHERE store=? AND at>=? AND at<=? AND local>0 AND issue IS NULL','3844',snap.now-DAY,snap.now);

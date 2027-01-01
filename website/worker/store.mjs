@@ -415,7 +415,7 @@ export async function ingest(
             : internet
               ? typed(internet, "internet")
               : typed(model, "model");
-      if (!parsed) throw Error("Ambiguous or invalid identifier");
+      if (!parsed || (parsed[0]==="sku" && /^0+$/.test(parsed[1]))) throw Error("Ambiguous or invalid identifier");
       if (parsed[0] !== "sku") {
         if (x.store || x.storenumber)
           throw Error("A store observation needs an exact SKU");
@@ -457,9 +457,9 @@ export async function ingest(
             store: x.store ?? x.storenumber,
             observedAt: x.observedat,
             price: x.price,
-            regularPrice: x.regularprice,
+            regularPrice: x.regularprice==="" ? undefined : x.regularprice,
             clearance: x.clearance,
-            localPrice: x.localprice,
+            localPrice: x.localprice==="" ? undefined : x.localprice,
             onlinePrice: x.onlineprice,
             penny: x.penny,
             flagPennyFingerprint: x.flagpennyfingerprint,
@@ -468,7 +468,7 @@ export async function ingest(
             bay: x.bay,
             aisleObservedAt: x.aisleobservedat,
             source: x.source,
-            stockQty: x.stockqty,
+            stockQty: x.stockqty==="" ? undefined : x.stockqty,
             pickupQty: x.pickupqty,
             stockSource: x.stocksource,
             stockLocationId: x.stocklocationid,
@@ -483,7 +483,7 @@ export async function ingest(
         // scanner never attests to a register check, even with an exact match.
         if (internet && ((channel === "cloud" && x.source === "PennyScope store lookup") || (channel === "scanner" && x.source === "homedepot_graphql_mediaPriceInventory")) &&
             !/INACTIVE|RECALLED|DELETED|BLOCKED|DISCONTINUED|REVIEW/.test(event.status) &&
-            (event.local === 1 || (event.base === 1 && event.local == null))) {
+            (event.local === 1 || (event.base === 1 && event.local == null && x.price != null && !x.regularprice && !x.onlineprice))) {
           event.local = 1;
           if (event.base === 1) event.base = null;
           event.trust = "scanner";
@@ -694,14 +694,20 @@ export async function ingest(
             x.store === y.store &&
             x.sku === y.sku &&
             x.at === y.at &&
-            [y.source, y.note].some((t) => t?.includes(x.source)) &&
+            (y.source===x.source || (y.source.startsWith("PennyTool · ") && y.note?.endsWith(" · "+x.source))) &&
             y.local === x.local &&
             y.base === x.base &&
             y.flag === x.flag &&
             y.qty === x.qty &&
             y.aisle === x.aisle &&
             y.bay === x.bay &&
-            (!x.aisle || (y.locationObservedAt ?? y.at) === x.locationObservedAt),
+            y.status === x.status && y.stock === x.stock && y.online === x.online &&
+            (!x.aisle || (y.locationObservedAt ?? y.at) === x.locationObservedAt ||
+              // The original seed predates the separate aisle timestamp. The
+              // price, store, exact instant and location must already match.
+              (y.locationObservedAt == null && y.source.startsWith("PennyTool · ") &&
+                x.source==="homedepot_graphql_mediaPriceInventory" &&
+                Math.abs(x.locationObservedAt-y.at)<3600000)),
         ),
     );
     const groups = {};
@@ -719,7 +725,7 @@ export async function ingest(
         ((next.flag && !prev?.flag) ||
           (next.local != null && next.local !== prev?.local) ||
           (prev?.local != null && next.local == null));
-      if (diff) {
+      if (diff && next.source !== "Owner register reading") {
         notes.push({
           id: items[0].id,
           at,
@@ -822,7 +828,7 @@ export async function ingest(
                 ? "MAC Clearance Intelligence"
                 : channel === "feed"
                   ? "Authorized price feed"
-                  : channel === "community" ? "Penny Recon reports" : channel === "cloud" ? "PennyScope store lookup" : channel === "national" ? "National SKU reports" : channel === "scanner" ? "PennyTool desktop sync" : "Owner imports",
+                  : channel === "field" ? "Owner price checks" : channel === "community" ? "Penny Recon reports" : channel === "cloud" ? "PennyScope store lookup" : channel === "national" ? "National SKU reports" : channel === "scanner" ? "PennyTool observations" : "Owner imports",
             kind: channel,
             lastOk: at,
             lastTry: at,
@@ -947,6 +953,8 @@ export async function record(db, x) {
       },
     ]),
   ];
+  if (outcome==="cent" || outcome==="bought")
+    ops.push(put(db,"notifications",[{ id:"checked-"+store+"-"+sku+"-"+at,store,sku,at,message:"Register check · $0.01" }]));
   if (!p)
     ops.push(
       put(db, "store_products", [

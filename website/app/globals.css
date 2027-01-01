@@ -1833,3 +1833,41 @@ aside::-webkit-scrollbar {
   .ps-scan .fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .ps-report { flex-wrap: wrap; }
 }
+
+.ps-radar {container: radar / inline-size;}
+.ps-radar small {font-size:.875rem}
+.ps-radar p {font-size:1rem}
+.ps-radar .fields {gap:14px}
+.ps-radar .fields strong {font-size:1.5rem;display:block;margin-top:4px}
+.ps-explain {padding:4px 0 4px 14px;border-left:3px solid var(--hot)}
+.ps-explain p {margin:3px 0}
+.ps-group {display:grid;gap:6px}
+.ps-filters,.ps-form {display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:6px}
+.ps-form label {min-width:0}
+.ps-form input,.ps-form select,.ps-filters select {width:100%;min-width:0}
+.ps-entry {padding:16px;background:var(--bg);border-radius:12px}
+.ps-lead,.ps-hit,.ps-store {border-top:1px solid var(--line);padding:16px 0;width:100%;overflow-wrap:anywhere}
+.ps-hit,.ps-store {display:grid;gap:4px}
+.ps-lead {display:grid;grid-template-columns:minmax(0,1fr) auto 20px;align-items:center;gap:14px}
+.ps-lead:hover,.ps-hit:hover {background:#ffffff04}
+.ps-type {display:flex;align-items:center;flex-wrap:wrap;gap:4px 12px;color:var(--hot);font-weight:600}
+.ps-type span {color:var(--muted);font-weight:400}
+.ps-product {display:grid;gap:4px}
+.ps-where {text-align:right;max-width:145px}
+.ps-where b {display:flex;gap:4px;align-items:center}
+.ps-where svg {color:var(--hot)}
+.ps-lead>svg {color:var(--muted)}
+.ps-list:empty {display:none}
+@container radar (max-width:740px) {
+  .ps-radar .fields {grid-template-columns:1fr 1fr;}
+  .ps-radar .fields strong {font-size:1.25rem}
+}
+@container radar (max-width:550px) {
+  .ps-filters {grid-template-columns:minmax(0,1fr);gap:8px}
+  .ps-lead {grid-template-columns:minmax(0,1fr) 18px;gap:8px}
+  .ps-lead>svg {grid-column:2;grid-row:1 / span 2}
+  .ps-where {display:flex;align-items:center;gap:12px;text-align:left;max-width:none}
+  .ps-radar .row {gap:8px}
+  .ps-radar .row button {padding:8px 11px;flex-grow:1}
+  .ps-form {grid-template-columns:minmax(0,1fr)}
+}

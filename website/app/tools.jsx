@@ -41,6 +41,7 @@ import {
   download,
 } from "./common";
 import { outcomes, miles, labels, kOf, DAY, VERSION } from "../lib/engine.mjs";
+import { readBatches } from "../lib/observations.mjs";
 import { directions } from "./geo";
 export function Bulk({ preset = "", reload, toast, stores }) {
   const [text, edit] = useState(preset),
@@ -57,10 +58,14 @@ export function Bulk({ preset = "", reload, toast, stores }) {
     update(null);
     try {
       let t = text.trim().replace(/^\ufeff/, "");
-      let rows;
+      let rows, partial=[];
       if (/^[[{]/.test(t)) {
         let d = JSON.parse(t);
-        rows = Array.isArray(d)
+        if(d?.format==="pennyscope-responses-v1"){
+          const parsed=readBatches(d.batches);
+          rows=parsed.rows;partial=parsed.issues;
+          if(!rows.length)throw Error("No usable products in this response. No prices were changed.");
+        }else rows = Array.isArray(d)
           ? d
           : d.rows || d.results || d.products || d.observations || [d];
       } else if (
@@ -100,7 +105,7 @@ export function Bulk({ preset = "", reload, toast, stores }) {
         added: 0,
         observed: 0,
         discoveries: 0,
-        issues: [],
+        issues: [], partial,
       };
       update({ ...p });
       while (p.done < rows.length) {
@@ -111,7 +116,8 @@ export function Bulk({ preset = "", reload, toast, stores }) {
         let result;
         for (let retry = 0; retry < 3; retry++) {
           try {
-            result = await post("import", { kind, attest, rows: batch });
+            const scanner=batch.every(r=>r?.source==="homedepot_graphql_mediaPriceInventory" && r?.store && r?.itemId) ? "pennytool-6.3" : undefined;
+            result = await post("import", { kind, attest, rows: batch, scanner });
             break;
           } catch (e) {
             if (retry === 2 || /conflict|invalid/i.test(e.message)) throw e;
@@ -190,6 +196,7 @@ export function Bulk({ preset = "", reload, toast, stores }) {
           stockLocationId and stockQty as available. Prices are in dollars. UPCs
           must pass their check digit. Standalone non-SKU identifiers wait for
           an exact link. Add a row with both identifiers to link them.
+          For saved multi-store JSON, use pennyscope-responses-v1 with batches of store, observedAt, requested SKU and Internet IDs, httpStatus and body. Only complete matched records from successful or individually scoped partial responses are used.
         </p>
       </details>
       <label className="row">
@@ -212,6 +219,8 @@ export function Bulk({ preset = "", reload, toast, stores }) {
       {progress && (
         <>
           <progress max={progress.total} value={progress.done} />
+          {progress.partial.length>0&&<details><summary>{progress.partial.length} incomplete store batches</summary>
+            {progress.partial.map(t=><p key={t}>{t}</p>)}</details>}
           <p>
             {num(progress.done)} / {num(progress.total)} processed ·{" "}
             {num(progress.added)} new SKUs · {num(progress.observed)} new

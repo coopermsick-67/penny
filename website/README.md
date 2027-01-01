@@ -1,4 +1,6 @@
-# MAC Penny Intelligence V8
+# PennyScope
+
+Read [Owner mode](docs/Owner-mode.md) first. The default site and hourly review process only the owner’s supplied scans and price checks. Archived integrations are inactive.
 
 Private single-owner research workspace. Keep the hosting policy owner-only. This repository contains the owner's compressed scan evidence and historical field outcomes. Never publish the source, recovery exports or receipts publicly.
 
@@ -10,7 +12,7 @@ The directory, geocodes and attribution appear in docs/Directory.md. The map use
 
 ## Project
 
-Node 24, Vinext, React, server-side Worker, D1 binding DB and R2 binding BUCKET. Use npm ci and npm run build. For standalone local use apply each drizzle/*.sql once to the local D1 database using Wrangler with --local --config dist/server/wrangler.json --persist-to .wrangler/state, then npm run start. The private hosting boundary is absent in local development. Bind local development only to a trusted machine. Production requires Sites authentication and private access for all content, including static files and service writers. No database password or stock credentials are embedded. Never change this project to public access.
+Node 24, Vinext, React, server-side Worker, D1 binding DB and R2 binding BUCKET. Use npm ci and npm run build. For standalone local use apply each drizzle/*.sql once to the local D1 database using Wrangler with --local --config dist/server/wrangler.json --persist-to .wrangler/state, then npm run start. The private hosting boundary is absent in local development. Bind local development only to a trusted machine. Production requires Sites authentication and private access for all content, including static files and service writers. No database password or stock credentials are embedded. Run node --import tsx tests/radar.mjs to verify the current review mode. To replay a local export in isolation run node tests/replay.mjs /path/to/your.csv. Never change this project to public access.
 
 The app automatically loads data/seed.mjs in idempotent chunks on first opening. It is a complete runnable snapshot, so the original archives are unnecessary. To rebuild that input from a separate private workspace, scripts/prepare.py expects archive/, original/, oldcatalog.json and geodata/ as described in its source. Then use node scripts/pack.mjs. Preserve assigned identities on future releases. Add new data through the import API. Schema changes use db/schema.ts then npm run db:generate and a new migration. Never edit already applied migrations.
 
@@ -20,13 +22,15 @@ The optional MAC_FEED_URL is a server-only fixed HTTPS endpoint approved to retu
 
 public/refresh-guide.txt defines the service workflow. Read the audit report delivered with this project for assumptions, pilot limits, evaluation and known gaps. scripts/holdout.mjs compares eligible frozen rankings by version with a preselected test start. It cannot infer improvement from small samples. Static libraries, fonts and directory notices are in public/vendor and docs.
 
-## PennyScope cloud scanner
+## Legacy scanner reference for isolated tests
+
+The following sections document the previous mode. External lookups, feed polling, desktop scheduling and community retrieval are inactive on the current site. No response from a remote store can be guaranteed.
 
 The owner-only hourly action and Scan now both POST to /api/cloud-scan. The saved ZIP determines the stores. The scanner tries the store query with pickup details and falls back to the basic query on a schema error. Errors for a specific product exclude that product. An unscoped partial response ends the direct lookup. Access restrictions pause retailer queries for 24 hours. Empty results do not count as store coverage. After a successful price query, the service can resolve one unmapped SKU per hour by exact match. National reports and inferred flags cannot establish a local penny price.
 
 The hourly scan also reads the optional fixed server-side MAC_FEED_URL described above, including when the direct source fails or is paused. Only in-area, timestamped prices from the past day qualify. Set MAC_FEED_TOKEN only on the server. Without that feed the dashboard shows its disconnected state. The exact penny count is a snapshot of uncontested one-cent store/SKU records for the last 24 hours at scan time. It is not a count of register checks or confirmed stock. Run node tests/cloud-live.mjs for the isolated failover suite.
 
-## Store-specific shopper reports
+### Legacy shopper reports
 
 The scheduled cloud scan now refreshes the public Penny Recon index and reads dated reports from individual product pages. No browser extension or account is needed. POST /api/community-scan checks just this source when due. The shared lock allows a check every 50 minutes. Permission and rate errors pause this source for 24 hours. At most six eligible item pages are read per run. Changes in the index or saved ZIP take priority. Reports are filtered against the saved ZIP and radius, not transient device coordinates.
 

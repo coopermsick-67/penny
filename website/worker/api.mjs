@@ -1,3 +1,5 @@
+import {radar} from "./radar.mjs";
+import {capture,inbox} from "./intake.mjs";
 import { syncCommunity } from "./community.mjs";
 import {
   all,
@@ -111,7 +113,21 @@ export async function handle(req, env) {
     );
     const args = await req.json();
     if (route === "bootstrap") return json(await bootstrap(db, true));
-    if (route === "snapshot") return json({ ...(await snapshot(db, args)), feedConfigured: !!env.MAC_FEED_URL });
+    // Only the server can select legacy integrations. A request body, stored
+    // preference or leftover feed URL cannot enable any paid/metered source.
+    const owner = env.PENNYSCOPE_SOURCE_MODE !== "authorized-external";
+    if (route === "snapshot") return json({ ...(await snapshot(db, args)), ownerSources: owner, feedConfigured: !owner && !!env.MAC_FEED_URL });
+    if (route === "field-check") return json(await capture(db,args));
+    if (route === "inbox") return json(await inbox(db,args));
+    if (owner) {
+      if (route === "cloud-scan" || route === "cloud-status")
+        return json(await radar(db,args,route === "cloud-scan"));
+      if (["community-scan","cloud-list","discover"].includes(route))
+        return json({error:"External sources are off in owner mode."},403);
+      if (route === "monitor" && args.action === "poll") return json({run:null});
+      if (route === "monitor" && ["request","schedule"].includes(args.action) && !(args.action === "schedule" && args.hours===0))
+        return json({error:"Desktop scan requests are off in owner mode."},403);
+    }
     if (route === "cloud-status") return json(await cloudStatus(db));
     if (route === "cloud-scan") return json(await cloudScan(db,env));
     if (route === "community-scan") return json(await syncCommunity(db));
@@ -150,7 +166,7 @@ export async function handle(req, env) {
     }
     if (route === "verify") return json(await record(db, args));
     if (route === "scan") return json(await start(db, args));
-    if (route === "advance") return json(await advance(env, clean(args.id)));
+    if (route === "advance") return json(await advance(owner ? {DB:db} : env, clean(args.id)));
     if (route === "activity")
       return json({
         job: await one(

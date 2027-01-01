@@ -387,7 +387,7 @@ export function Scanner({ stores, initial, open, toast, add }) {
   );
 }
 export function Verify({ item, save, toast }) {
-  const [type, set] = useState("cent"),
+  const [type, set] = useState(""),
     [note, write] = useState(""),
     [price, amount] = useState(""),
     [image, pick] = useState(null),
@@ -452,7 +452,8 @@ export function Verify({ item, save, toast }) {
       <p>{item.name}</p>
       <label>
         What happened?
-        <select value={type} onChange={(e) => set(e.target.value)}>
+        <select required value={type} onChange={(e) => set(e.target.value)}>
+          <option value="" disabled>Choose the result</option>
           {Object.entries(outcomes).map(([k, v]) => (
             <option value={k} key={k}>
               {v}
