@@ -1,5 +1,9 @@
 # PennyScope
 
+**Start with [pennyscope/](pennyscope/README.md).** It is the current app: one local program with its scanner inside. See its [audit](pennyscope/AUDIT.md). The `website` and `optional-extension` folders below are the older hosted version, left as they were.
+
+## Older hosted version
+
 The website folder contains the hosted source. Keep it private. It includes historical scanner records in the original seed. Credentials and the live database are excluded. The optional-extension folder contains the standalone PennyTool 6.3 Chrome add-on. Production uses the existing private Sites project. The previous URL and X-MAC internal request header preserve compatibility.
 
 ## Installation

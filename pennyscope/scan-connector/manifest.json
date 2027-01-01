@@ -1,0 +1,30 @@
+{
+  "manifest_version": 3,
+  "name": "PennyScope Scan",
+  "version": "2.0.0",
+  "minimum_chrome_version": "116",
+  "description": "Built-in scan connector for PennyScope, one software: deep Home Depot penny and verified 50%+ clearance scan across 18 stores in your signed-in browser. Download the CSV and import it in PennyScope Scan center, where rows auto-classify.",
+  "permissions": [
+    "notifications",
+    "storage",
+    "unlimitedStorage",
+    "tabs",
+    "scripting",
+    "downloads"
+  ],
+  "host_permissions": [
+    "https://www.homedepot.com/*"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_icon": "icon128.png",
+    "default_popup": "popup.html",
+    "default_title": "PennyScope Scan Connector"
+  },
+  "icons": {
+    "128": "icon128.png"
+  }
+}

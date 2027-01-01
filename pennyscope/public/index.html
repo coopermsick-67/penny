@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>PennyScope</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header>
+  <div class="row"><select id="store" aria-label="Store"></select><button id="filter" type="button">Filter</button></div>
+  <input id="search" type="search" placeholder="Search name or SKU" aria-label="Search name or SKU" autocomplete="off" enterkeyhint="search">
+  <div class="seg" role="group" aria-label="Show"><button type="button" data-seg="all">All</button><button type="button" data-seg="penny">PENNY</button><button type="button" data-seg="clearance">Clearance</button></div>
+</header>
+<main id="list" aria-live="polite"><p class="empty">Loading</p></main>
+<dialog id="sheet" aria-labelledby="sheet-title"><div class="sheet-head"><button type="button" id="back" aria-label="Back">Back</button><h2 id="sheet-title"></h2><button type="button" id="close">Close</button></div><div id="sheet-body"></div></dialog>
+<div id="toast" role="status"></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

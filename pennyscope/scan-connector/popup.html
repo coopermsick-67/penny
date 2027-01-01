@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>PennyScope Scan Connector</title>
+<style>
+body { font-family: system-ui, sans-serif; width: 340px; margin: 0; padding: 14px; background: #111; color: #f5f5f5; }
+h2 { margin: 0 0 2px; font-size: 19px; }
+.sub { color: #aaa; font-size: 12px; margin-bottom: 10px; }
+#counts { font-size: 13px; line-height: 1.5; background: #1c1c1c; border: 1px solid #333; border-radius: 10px; padding: 9px 11px; }
+#status { font-weight: 600; font-size: 13px; margin: 10px 0 6px; min-height: 34px; }
+.bar { height: 10px; background: #2a2a2a; border-radius: 6px; overflow: hidden; }
+#fill { height: 100%; width: 0%; background: #f97316; transition: width .4s; }
+#meta { color: #aaa; font-size: 12px; margin: 6px 0 10px; }
+button { display: block; width: 100%; padding: 11px; margin: 7px 0; border: 0; border-radius: 9px; background: #262626; color: #fff; cursor: pointer; font-weight: 700; font-size: 14px; }
+button.primary { background: #f97316; color: #111; }
+button:disabled { opacity: .45; cursor: default; }
+.row { display: flex; gap: 8px; } .row button { flex: 1; }
+textarea { width: 100%; box-sizing: border-box; height: 64px; background: #1c1c1c; color: #fff; border: 1px solid #333; border-radius: 9px; padding: 8px; font-size: 12px; }
+label { font-size: 12px; color: #aaa; display: block; margin: 8px 0 4px; }
+select { width: 100%; padding: 10px; background: #1c1c1c; color: #fff; border: 1px solid #333; border-radius: 9px; font-size: 14px; }
+input[type=number] { width: 64px; background: #1c1c1c; color: #fff; border: 1px solid #333; border-radius: 7px; padding: 5px; }
+#msg { font-size: 12px; color: #fdba74; min-height: 16px; margin-top: 6px; }
+</style>
+</head>
+<body>
+<h2>PennyScope Scan Connector</h2>
+<div class="sub">18 stores near 45150. Scan, download, import in PennyScope.</div>
+<div id="counts">Loading catalog...</div>
+<div id="status">Loading...</div>
+<div class="bar"><div id="fill"></div></div>
+<div id="meta"></div>
+<label for="mode">What to look for</label>
+<select id="mode"><option value="all">Penny and clearance</option><option value="clearance">Clearance 50%+ only</option></select>
+<button id="runDeep" class="primary">Run scan</button>
+<div class="row">
+  <button id="pause">Pause</button>
+  <button id="resume">Resume</button>
+</div>
+<button id="savePage">Save products on this page</button>
+<button id="downloadNew">Download New Finds CSV</button>
+<button id="downloadFull">Download Full Results CSV</button>
+<label for="importText">Import SKUs, paste list or pick a file. 6 or 10 digit store SKUs only.</label>
+<textarea id="importText" placeholder="1014896259&#10;1010206761"></textarea>
+<div class="row">
+  <button id="importPaste">Import Pasted SKUs</button>
+  <button id="importFileBtn">Import SKU File</button>
+</div>
+<input type="file" id="importFile" accept=".txt,.csv" hidden>
+<label>Hunt threshold <input type="number" id="hunt" min="50" max="95" step="1"> score and up</label>
+<div id="msg"></div>
+<script type="module" src="popup.js"></script>
+</body>
+</html>
