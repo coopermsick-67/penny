@@ -2,7 +2,6 @@ import {productRows, splitResponse} from "../lib/observations.mjs";
 export {productRows};
 import { communityStatus, syncCommunity } from "./community.mjs";
 import {all,one,q,config,locate,ingest,put,recentPrices} from "./store.mjs";
-const listURL="https://pennypinchinmom.com/home-depot-penny-list/";
 const H=3600000;
 const read=async db=>JSON.parse((await one(db,"SELECT value FROM preferences WHERE key='cloudReport'"))?.value||"null");
 export async function cloudStatus(db){
@@ -28,22 +27,13 @@ export async function cloudStatus(db){
     coverage:{priced:prices.length,stores:new Set(prices.map(r=>r.store)).size,
       exact:exact.map(r=>({...r,name:names.get(r.sku)}))}};
 }
-export function parseList(html){
-  const t=html.replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi,' ').replace(/<[^>]*>/g,' ').replace(/&nbsp;|&#160;/gi,' ').replace(/\s+/g,' ');
-  const found=new Map();
-  let date=0;
-  for(const m of t.matchAll(/Home Depot Deals for (\d{1,2})\/(\d{1,2})\/(20\d\d)|\bSKU\s*[:#]\s*(\d{4}-?\d{3}-?\d{3}|\d{3}-?\d{3})\b/gi)){
-    if(m[1]){date=Date.UTC(+m[3],+m[1]-1,+m[2]);continue}
-    const sku=m[4].replaceAll("-","");
-    if(date && date<=Date.now() && date>Date.now()-45*24*H && !/^0+$/.test(sku)) found.set(sku,Math.max(date,found.get(sku)||0));
-  }
-  return [...found].slice(0,100).map(([sku,at])=>({sku,at}));
-}
+// Only for lists the owner supplies through the API. Nothing is fetched from list websites here.
 export async function addNational(db,items){
-  const rows=items.filter(r=>/^(?:\d{6}|\d{10})$/.test(r.sku)&&Number.isSafeInteger(r.at)&&r.at<=Date.now()&&r.at>Date.now()-45*24*H).slice(0,100);
+  const source="Owner supplied list";
+  const rows=(Array.isArray(items)?items:[]).filter(r=>/^(?:\d{6}|\d{10})$/.test(r?.sku)&&Number.isSafeInteger(r.at)&&r.at<=Date.now()&&r.at>Date.now()-45*24*H).slice(0,100);
   if(!rows.length) return 0;
-  const result=await ingest(db,rows.map(r=>({sku:r.sku,source:listURL})),"auto",false,"national");
-  await put(db,"discovery_history",rows.map(({sku,at})=>({id:"national-"+sku,sku,at,source:listURL,code:sku,kind:"national",payload:"{}"})),
+  const result=await ingest(db,rows.map(r=>({sku:r.sku,source})),"auto",false,"national");
+  await put(db,"discovery_history",rows.map(({sku,at})=>({id:"national-"+sku,sku,at,source,code:sku,kind:"national",payload:"{}"})),
     "ON CONFLICT(id) DO UPDATE SET at=excluded.at WHERE excluded.at>discovery_history.at").run();
   return result.added;
 }
@@ -58,21 +48,7 @@ export async function cloudScan(db,env={}){
     return {...await cloudStatus(db),cooldown:true};
   }
   const old=await read(db);
-  const result={parserV2:true,at:now,zip:prefs.zip,radius:prefs.radius,stores:stores.length,checked:0,rows:0,prices:0,exact:0,feedConfigured:!!env.MAC_FEED_URL,flags:0,added:0,issues:[],cursor:old?.cursor||0,hold:old?.hold||0,listAt:old?.listAt||0};
-  if(now-result.listAt>=6*H || !old?.parserV2){
-    result.listAt=now;
-    try{
-      const response=await fetch(listURL,{redirect:"error",signal:AbortSignal.timeout(7000)});
-      if(!response.ok)throw Error("HTTP "+response.status);
-      const html=await response.text();
-      if(html.length>3000000)throw Error("Page too large");
-      const items=parseList(html);
-      if(!items.length) throw Error("No dated SKUs found");
-      result.added=await addNational(db,items);
-      result.listCount=items.length;
-    }catch(e){result.listError=String(e.message).slice(0,90)}
-  }else {result.listCount=old?.listCount;result.listError=old?.listError}
-  if(result.listError)result.issues.push("National list · "+result.listError);
+  const result={parserV2:true,at:now,zip:prefs.zip,radius:prefs.radius,stores:stores.length,checked:0,rows:0,prices:0,exact:0,feedConfigured:!!env.MAC_FEED_URL,flags:0,added:0,issues:[],cursor:old?.cursor||0,hold:old?.hold||0};
   const catalog=await all(db,`SELECT sku,internet FROM products WHERE length(internet)=9 ORDER BY sku`);
   const area=JSON.stringify(stores.map(s=>s.store));
   const priority=await all(db,`SELECT p.sku,p.internet FROM products p JOIN

@@ -23,7 +23,8 @@ export function productRows(products,requested,store,observedAt){
     rows.push({sku,itemId,store,name:p.identifiers.productLabel,observedAt,price,clearance,status,
       source:"PennyScope store lookup",stockQty,stockSource:pickup?"pickup_anchor":"unknown",stockLocationId:pickup?store:"",
       availability:inv?.isOutOfStock?"out_of_stock":inv?.isUnavailable?"unavailable":inv?.isInStock?"in_stock":"unknown",
-      penny:status==="CLEARANCE"&&clearance==null&&(delivery||stockQty>0),deliveryFulfillable:delivery});
+      // A clearance item that only ships from a warehouse also has no store price, so shelf stock is required.
+      penny:status==="CLEARANCE"&&clearance==null&&stockQty>0,deliveryFulfillable:delivery});
   }
   return rows;
 }
