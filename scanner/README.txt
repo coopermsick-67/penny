@@ -1,3 +1,8 @@
+This folder is the scanner engine inside the PennyScope desktop program.
+You do not need to install it in a browser. See README.md in the main folder.
+It can still be loaded in Chrome as an unpacked extension, described below,
+if the desktop program is ever refused by a retailer and your Chrome is not.
+
 PennyScope Scanner 7.0
 
 INSTALL

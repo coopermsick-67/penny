@@ -1,6 +1,27 @@
 # PennyScope
 
-The website folder contains the hosted source. Keep it private. It includes historical scanner records in the original seed. Credentials and the live database are excluded. The optional-extension folder contains the standalone PennyTool 6.3 Chrome add-on. Production uses the existing private Sites project. The previous URL and X-MAC internal request header preserve compatibility.
+Finds clearance and penny items at Home Depot and 2 cent items at Lowe's. The scanner is built into a desktop program. The same interface runs as a web page for your phone.
+
+| Folder | What it is |
+| --- | --- |
+| `desktop/` | The Windows program. It runs the scanner in the background and shows the interface |
+| `scanner/` | The scanner engine, used by the desktop program |
+| `app/` | The interface, also published as the public web page. It contains no private data |
+| `website/` | The earlier private owner site, described further down |
+
+```bash
+cd desktop && npm ci && node node_modules/electron/install.js
+npm start                       # run from source
+node package.mjs win32 x64      # build the Windows folder in desktop/dist
+```
+
+Tests, none of which contact a retailer: `npm test` in `scanner`, `npm test` in `desktop` (needs Playwright and a display) and `node tools/test-app.mjs`. Run `node tools/build-app.mjs` after changing store, ZIP or list files in `scanner`.
+
+`vercel.json` publishes only `app/`. Import the repository in Vercel, or drop the `app` folder on [vercel.com/drop](https://vercel.com/drop). [AUDIT.md](AUDIT.md) lists what was found and changed.
+
+# Earlier owner site
+
+The website folder contains the hosted source. Keep it private, which means the repository has to be private too. It includes historical scanner records in the original seed. Credentials and the live database are excluded. Production uses the existing private Sites project. The previous URL and X-MAC internal request header preserve compatibility.
 
 ## Installation
 
@@ -36,7 +57,7 @@ node --import tsx tests/radar.mjs
 node tests/replay.mjs /path/to/export.csv
 ```
 
-Run npm test in optional-extension for the archived add-on tests. To create a separate blank starter use python3 scripts/clean-release.py /path/to/new-directory inside a tracked website checkout. The private archive contains no Git metadata. Use the supplied separate starter or run the helper in a Git clone. Keep this archive private.
+To create a separate blank starter use python3 scripts/clean-release.py /path/to/new-directory inside a tracked website checkout. The private archive contains no Git metadata. Use the supplied separate starter or run the helper in a Git clone. Keep this archive private.
 
 ## Live acceptance check
 

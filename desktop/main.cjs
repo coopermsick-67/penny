@@ -15,7 +15,7 @@ const isOwn = url => String(url || "").startsWith(ORIGIN + "/");
 const root = app.isPackaged ? __dirname : path.join(__dirname, "..");
 const folders = { scanner: path.join(root, "scanner"), desktop: path.join(__dirname, "renderer") };
 const appFolder = path.join(root, "app");
-const icon = path.join(folders.scanner, "icon128.png");
+const icon = path.join(appFolder, "icon.png");
 
 protocol.registerSchemesAsPrivileged([{ scheme: "pennyscope", privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }]);
 if (!app.requestSingleInstanceLock()) app.quit();

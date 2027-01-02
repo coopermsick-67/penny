@@ -1,1 +1,1 @@
-{"name":"PennyScope","short_name":"PennyScope","start_url":"./","display":"standalone","background_color":"#eceff1","theme_color":"#16181d","icons":[{"src":"icon.png","sizes":"128x128","type":"image/png"}]}
+{"name":"PennyScope","short_name":"PennyScope","start_url":"./","display":"standalone","background_color":"#eceff1","theme_color":"#16181d","icons":[{"src":"icon.png","sizes":"512x512","type":"image/png"}]}

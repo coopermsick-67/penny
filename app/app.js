@@ -240,15 +240,16 @@ function dialog(html) {
   const d = $("#dialog"); d.innerHTML = html + `<button class="close" data-act="close" aria-label="Close">Close</button>`; if (!d.open) d.showModal(); return d;
 }
 async function phone(rows) {
-  const base = desktop ? SITE : location.origin + location.pathname;
-  if (!base) { dialog(`<h2>Send to phone</h2><p>This copy has no public web address yet, so there is nothing for a phone to open. Save a deals file instead.</p>`); return; }
+  const base = desktop ? (ui.settings && ui.settings.siteUrl) || SITE : location.origin + location.pathname;
+  const address = `<form id="siteForm" class="checkbox"><input id="siteAddress" type="url" required aria-label="Your PennyScope web address" placeholder="https://your-site.vercel.app" value="${esc(base)}"><button class="button${base ? " quiet" : ""}">Save</button></form>`;
+  if (!base) { dialog(`<h2>Send to phone</h2><p>Enter the web address of your own PennyScope page. Your phone opens the deals there.</p>${address}`); return; }
   const { default: qrcode } = await import("./vendor/qrcode.mjs");
   const link = base + "#d=" + await packRows(rows.slice(0, 250), db.stores);
   let few = Math.min(rows.length, 40), short = "";
   while (few && (short = base + "#d=" + await packRows(rows.slice(0, few).map(x => ({ ...x, item: "" })), {}, 26)).length > 1150) few--;
   const qr = qrcode(0, "L"); qr.addData(short); qr.make();
   dialog(`<h2>Send to phone</h2><div class="qr">${qr.createSvgTag({ cellSize: 4, margin: 8, scalable: true })}</div><p>Scan with your phone's camera for the top ${few} deal${few === 1 ? "" : "s"}.${rows.length > few ? ` The link holds ${Math.min(rows.length, 250)}.` : ""}</p>
-    <div class="row"><button class="button" data-copy="${esc(link)}">Copy the link</button></div><p class="hint">The deals are inside the link itself. Nothing is uploaded.</p>`);
+    <div class="row"><button class="button" data-copy="${esc(link)}">Copy the link</button></div><p class="hint">The deals are inside the link itself. Nothing is uploaded.</p>${desktop ? `<details><summary>Change web address</summary>${address}</details>` : ""}`);
 }
 
 /* ---------- camera ---------- */
@@ -351,6 +352,12 @@ document.addEventListener("submit", async e => {
     if (!found) return toast("ZIP " + zip + " was not found.");
     await saveSettings({ areaMode: "zip", zip, radius, lowesStores: found.stores.filter(s => s.r === "lowes").slice(0, 3).map(s => s.id.slice(1)).join(", ") });
     db.zip = zip; db.radius = [10, 25, 50, 100].find(n => n >= radius); save(); document.activeElement.blur(); draw(); toast("Area saved.");
+  }
+  if (id === "siteForm") {
+    core = core || await import("/scanner/core.js");
+    const siteUrl = core.cleanSiteUrl($("#siteAddress").value);
+    if (!siteUrl) return toast("Use the full address, starting with https.");
+    await saveSettings({ siteUrl }); acts[view() === "trip" ? "phonetrip" : "phone"]();
   }
   if (id === "pasteForm") {
     const retailer = $("#p-r").value, found = parsePennyText($("#p-t").value, { retailer, source: "Pasted list" });

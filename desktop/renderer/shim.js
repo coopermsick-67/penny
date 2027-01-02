@@ -97,6 +97,9 @@
     const back = document.createElement("a");
     back.href = "/index.html#scan"; back.textContent = "Back to PennyScope";
     document.querySelector("header").prepend(back);
+    // These controls hand data to other browser tabs, which this program does not have.
+    for (const el of document.querySelectorAll("#sendSiteBtn,#syncMacBtn,#syncMacAllBtn,#macSyncStatus,.more a")) el.hidden = true;
+    for (const el of document.querySelectorAll('[name="macSync"],[name="remoteScans"]')) el.closest("label").hidden = true;
   });
   window.pennyscopeApp = { call, sendMessage, storage: local };
 })();
