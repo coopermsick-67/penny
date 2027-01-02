@@ -18,7 +18,7 @@ import { SWEEP_QUERY, PAGE_SIZE, SPLIT_ABOVE, navFor, sweepPlan, collectSweep, s
 import { DEFAULT_SOURCES, cleanSource, pageUrl, searchUrl, readPage, worthKeeping, isLowesStore, lowesStoreKey, LOWES_ORIGIN } from "./lowes.js";
 import { STARTER, mergeLists, activeEntries } from "./lists.js";
 import { sweepInPage, readLowesPage, chooseLowesStore, deliverInPage } from "./inpage.js";
-import { dbGetAll, dbPut, dbPutMany, dbPutManyMulti, dbDeleteMany, metaGet, metaSet, stateMap, feedbackMap } from "./db.js";
+import { dbGetAll, dbPut, dbPutMany, dbPutManyMulti, dbDelete, dbDeleteMany, metaGet, metaSet, stateMap, feedbackMap } from "./db.js";
 
 const SETTINGS_KEY = "pennytool_v6_settings";
 const CHECKPOINT_KEY = "pennytool_v6_checkpoint";
@@ -913,7 +913,7 @@ async function executeRun(type,trigger,resumeCk,request) {
       ck.staleBaselineDays = lastFinished ? staleBaselineDays(lastFinished.finishedAt) : null;
     }
     await saveCheckpoint(ck);
-    await setProgress("Starting " + ck.type + " scan: " + skus.length + " SKUs x " + ck.stores.length + " stores (" + ck.scope + " scope)." +
+    await setProgress("Starting " + ck.type + " scan at " + ck.stores.length + (ck.stores.length === 1 ? " store" : " stores") + (skus.length ? ", " + skus.length + " tracked SKUs." : ".") +
       (ck.staleBaselineDays ? " Warning: last finished scan was " + ck.staleBaselineDays + " days ago, so finds may not be fresh." : ""));
     const tab = await ensureHomedepotTab();
     if (!tab) {
@@ -1065,7 +1065,7 @@ async function executeRun(type,trigger,resumeCk,request) {
         await finishRun(ck, "blocked", "Home Depot blocked the scan at store " + store + " (" + result.stats.blocked + "). Full stop, no retry.", allFinds);
         await notifyOnceBlocked("Home Depot blocked the scan (" + result.stats.blocked + ") at " + (STORE_NAME[store] || store) + ".", "blocked-scan");
         await setProgress("Stopped. Home Depot blocked the scan (" + result.stats.blocked + ") at store " + store +
-          ". Completed stores are saved, this store stays pending. Wait 15 to 30 min, then Resume.", "blocked");
+          ". Completed stores are saved and this store stays pending. " + (settings.autoResume ? "It tries once more by itself after at least 6 hours." : "Resume it later."), "blocked");
         if (allFinds.length) await announceFinds(allFinds, settings, announceOpts);
         return { ok: false, reason: "blocked" };
       }
@@ -1529,6 +1529,13 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           rows: rows.map(r => ({ store: names[r.store] || r.store, stage: stageOf(r), price: r.price, clearance: r.clearance, pct: pctOff(r), stock: displayStock(r), aisle: exactAisle(r.aisle) ? r.aisle : "", at: r.observedAt })) });
       } else if (msg.action === "sendToSite") {
         sendResponse(await sendToSite(true));
+      } else if (msg.action === "siteExport") {
+        sendResponse({ ok: true, data: await siteExport() });
+      } else if (msg.action === "feedback") {
+        const key = msg.store + "|" + msg.sku;
+        if (!["confirmed", "rang_normal", "not_found"].includes(msg.type)) await dbDelete("feedback", key);
+        else await dbPut("feedback", { key, store: String(msg.store), sku: String(msg.sku), type: msg.type, at: new Date().toISOString() });
+        sendResponse({ ok: true });
       } else if (msg.action === "pause") {
         // Pause never opens a tab. It flags the existing Home Depot tabs.
         const tabs = await chrome.tabs.query({ url: "https://www.homedepot.com/*" });

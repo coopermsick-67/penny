@@ -1,0 +1,17 @@
+{
+  "name": "pennyscope",
+  "productName": "PennyScope",
+  "version": "8.0.0",
+  "private": true,
+  "description": "Clearance and penny item scanner for Home Depot and Lowe's",
+  "main": "main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "test": "node tests/app.mjs",
+    "package": "node package.mjs"
+  },
+  "devDependencies": {
+    "@electron/packager": "^20.3.1",
+    "electron": "^45.8.3"
+  }
+}

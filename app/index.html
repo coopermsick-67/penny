@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>PennyScope</title>
+<meta name="application-name" content="PennyScope">
+<meta name="description" content="Clearance and penny item finder for Home Depot and Lowe's.">
+<meta name="theme-color" content="#16181d">
+<link rel="icon" href="icon.png">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="#deals" aria-label="PennyScope home"><span class="mark">1¢</span>PennyScope</a>
+  <nav id="nav" aria-label="Sections"></nav>
+</header>
+<div id="strip" class="strip" role="status" hidden></div>
+<main id="main" tabindex="-1"><p class="lead">Loading.</p></main>
+<footer>
+  <p>PennyScope is independent. It is not affiliated with Home Depot or Lowe's. Prices come from your own scans and from shopper reports, and the register decides.</p>
+  <p>Lowe's store data by All The Places. ZIP locations by the US Census Bureau and GeoNames, CC BY 4.0.</p>
+</footer>
+<div id="toast" role="status" aria-live="polite"></div>
+<dialog id="dialog"></dialog>
+<noscript>PennyScope needs JavaScript.</noscript>
+<script type="module" src="app.js"></script>
+</body>
+</html>
