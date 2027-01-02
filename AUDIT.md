@@ -15,6 +15,8 @@
 * Lowe's scanning, including single checks of items reported at 2 cents.
 * Penny lists that are checked first and kept apart from prices seen at your stores.
 * A desktop program with the scanner inside, a tray icon, alerts and a schedule.
+* A schedule you set yourself: any scan, on any days, every few hours or at exact times. Standard is both stores every 6 hours and a deep scan on Sunday at 10 PM.
+* A deep Lowe's scan: every chosen store, 48 clearance searches instead of 16 and up to 80 pages a store. It keeps its place when it is interrupted. One button runs it after the Home Depot deep scan.
 * A public web page with deals, penny list, item check, trip list and store finder. Deals reach it by QR code, link or file.
 
 ## Older site

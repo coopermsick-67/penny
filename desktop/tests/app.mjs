@@ -37,10 +37,12 @@ async function standIns(app) {
       if (url.hostname === "www.homedepot.com") return html("<title>HD</title><h1>Stand-in</h1>");
       if (url.hostname === "www.lowes.com") {
         g.lowes.push(url.pathname + url.search);
+        // Like the real flow, the store only changes when its button is pressed.
+        if (url.pathname.startsWith("/store/")) return html("<title>Store</title><button onclick=\"document.cookie='sn=" + url.pathname.split("/").pop() + ";path=/'\">Set as My Store</button>");
         const e = (id, n, name, now, was) => ({ product: { omniItemId: id, itemNumber: n, description: name, pdURL: "/pd/x/" + id }, location: { price: { sellingPrice: now, wasPrice: was }, itemInventory: { onHandQty: 6 }, aisle: "21", bay: "4" } });
         const term = url.searchParams.get("searchTerm") || "";
         const itemList = url.pathname === "/" ? [] : term === "515933" ? [e("5000000001", "515933", "Kobalt 106-piece bit set", 0.02, 19.98)] : [e("5000000003", "645220", "Satori mosaic tile", 4.5, 45), e("5000000004", "645221", "Regular item", 5, 5)];
-        return html("<title>Lowe's</title><body><p>Stand-in</p><script>window['__PRELOADED_STATE__'] = " + JSON.stringify({ storeDetails: { id: "1664" }, itemList, pagination: { pageCount: 1 } }) + "</" + "script>");
+        return html("<title>Lowe's</title><body><p>Stand-in</p><script>window['__PRELOADED_STATE__'] = " + JSON.stringify({ itemList, pagination: { pageCount: 1 } }) + "</" + "script><script>if (!/sn=/.test(document.cookie)) document.cookie = 'sn=1664;path=/'</" + "script>");
       }
       g.outside.push(url.href); return new Response("", { status: 404 });
     });
@@ -64,9 +66,25 @@ await page.waitForSelector("#areaForm");
 await page.waitForFunction(() => /Home Depot store/.test(document.querySelector("#area").textContent));
 // A small area keeps the test short. Store 1664 and one Home Depot store are nearby.
 await page.fill("#azip", "45150"); await page.selectOption("#aradius", "5"); await page.click("#areaForm button");
-await page.waitForFunction(() => /one per scan/.test(document.querySelector("#area").textContent));
+await page.waitForFunction(() => /Every Lowe's scan reads this store/.test(document.querySelector("#area").textContent));
 await page.evaluate(async () => { const k = "pennytool_v6_settings", s = (await chrome.storage.local.get(k))[k]; await chrome.storage.local.set({ [k]: { ...s, areaMode: "manual", enabledStores: ["3844"], lowesPages: 2, lowesChecks: 1, notifications: true } }); });
+assert.equal(await page.locator('[data-run="deep-both"]').count(), 1);
 await shot("app-scan-ready");
+
+// The schedule: standard at first, then changed, added to and switched off.
+assert.equal(await page.locator(".plans li").count(), 2); assert.match(await page.textContent(".plans"), /every 6 hours: 12:00\sAM, 6:00\sAM, 12:00\sPM, 6:00\sPM/); assert.match(await page.textContent(".plans"), /Sundays: 10:00\sPM/);
+await page.click('[data-edit="deep"]'); await shot("app-plan-times"); await page.locator("[data-day='3'] + span").click(); await page.fill("[data-time='0']", "21:30"); await page.click('[data-act="addtime"]'); await page.fill("[data-time='1']", "04:15");
+assert.match(await page.textContent("#e-preview"), /Sun, Wed: 4:15\sAM, 9:30\sPM/); await page.click("#planForm .button:not(.quiet)"); await page.waitForFunction(() => /9:30/.test(document.querySelector(".plans").textContent));
+await page.click('[data-edit=""]'); await page.selectOption("#e-what", "lowes"); await page.fill("#e-every", "2"); await page.fill("#e-start", "08:00"); await page.click("#e-window"); await page.fill("#e-end", "14:00"); await shot("app-plan-every");
+assert.match(await page.textContent("#e-preview"), /every day: 8:00\sAM, 10:00\sAM, 12:00\sPM, 2:00\sPM/); await page.click("#planForm .button:not(.quiet)"); await page.waitForFunction(() => document.querySelectorAll(".plans li").length === 3);
+await page.waitForFunction(() => document.querySelectorAll(".plans .when").length === 3 && ![...document.querySelectorAll(".plans .when")].some(x => x.textContent === "Off"));
+await page.locator(".plans [data-on]").nth(2).click(); await page.waitForFunction(() => document.querySelectorAll(".plans .when")[2].textContent === "Off");
+await page.click("#autoScans"); await page.waitForFunction(() => [...document.querySelectorAll(".plans .when")].every(x => x.textContent === "Off"));
+assert(!(await ask({ action: "getStatus" })).alarms.some(a => a.name.startsWith("scan:")), "nothing is scheduled while automatic scans are off");
+await page.click("#autoScans"); await page.waitForFunction(() => document.querySelectorAll(".plans .when")[0].textContent !== "Off");
+await shot("app-schedule");
+const kept = (await ask({ action: "getStatus" })).settings;
+assert.deepEqual([kept.lowesPages, kept.lowesChecks, kept.enabledStores], [2, 1, ["3844"]], "saving a schedule leaves the other settings alone");
 
 await page.click('[data-act="scanall"]');
 await page.waitForSelector(".scanner.live"); await shot("app-scan-live");
@@ -110,6 +128,14 @@ const state = await ask({ action: "getStatus" });
 assert.equal(state.progress.state, "blocked", state.progress.text);
 await page.click('#nav a[href="#scan"]'); await page.waitForSelector(".scanner.stopped"); await shot("app-scan-stopped");
 
+// The deep Lowe's scan still runs while Home Depot waits, and reads each store.
+await page.evaluate(async () => { const k = "pennytool_v6_settings", s = (await chrome.storage.local.get(k))[k]; await chrome.storage.local.set({ [k]: { ...s, lowesStores: "1664, 1160", lowesDeepPages: 10, lowesDeepChecks: 1 } }); });
+await app.windows().find(w => w.url().endsWith("/desktop/engine.html")).evaluate(async () => { Object.assign((await import("/scanner/background.js")).lowesPace, { settle: 150, min: 60, spread: 40 }); });
+await page.click('[data-run="lowes-deep"]');
+await page.waitForFunction(() => /store 2 of 2/.test(document.querySelector(".progress").textContent), null, { timeout: 30000 }); await shot("app-deep-lowes");
+run = await done("lowes-deep", 1);
+assert.equal(run.status, "finished", run.reason); assert.deepEqual(run.completedStores, ["L1664", "L1160"], run.reason); assert.equal(run.pages, 22);
+
 await page.goto("pennyscope://app/scanner/dashboard.html"); await page.waitForSelector(".card"); await shot("app-advanced");
 assert.match(await page.textContent("header"), /Back to PennyScope/);
 
@@ -119,7 +145,8 @@ await app.evaluate(({ app }) => app.quit()).catch(() => {}); await app.close().c
 app = await start(); await standIns(app); page = await mainPage(app); watch(page);
 await page.waitForSelector(".deal");
 const again = await ask({ action: "getStatus" });
-assert(again.alarms.some(a => a.name === "clearance") && again.alarms.some(a => a.name === "lowes"));
+assert(again.alarms.some(a => a.name === "scan:both") && again.alarms.some(a => a.name === "scan:deep"));
+assert.equal(again.settings.schedule.length, 3); assert.deepEqual(again.settings.schedule[1].times, ["04:15", "21:30"]); assert.equal(again.settings.schedule[2].on, false);
 assert.equal(again.checkpoint.status, "blocked");
 await app.evaluate(({ app }) => app.quit()).catch(() => {}); await app.close().catch(() => {});
 assert.deepEqual(errors, []);

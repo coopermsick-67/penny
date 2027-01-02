@@ -19,8 +19,10 @@
     <button id="resumeBtn">Resume</button>
     <button id="clearCheckpointBtn" hidden>Clear checkpoint</button>
     <details class="more"><summary>More scans and sync</summary><div class="actions">
-      <button id="runMorning">Morning scan</button>
-      <button id="runDeep">Deep scan, full catalog</button>
+      <button id="runMorning">All Home Depot SKUs</button>
+      <button id="runDeepBoth">Deep scan both retailers</button>
+      <button id="runDeep">Deep scan, Home Depot only</button>
+      <button id="runLowesDeep">Deep scan, Lowe's only</button>
       <button id="runWatch">Watchlist</button>
       <button id="discoverNow">Discover new SKUs</button>
       <button id="sendSiteBtn">Send deals to my site</button>
@@ -115,22 +117,15 @@
       </fieldset>
       <fieldset>
         <legend>Automatic scans, in this computer's time</legend>
-        <label><input type="checkbox" name="clearanceEnabled"> Home Depot clearance scan every <input type="number" name="clearanceEveryHours" min="2" max="12" step="1"> hours</label>
-        <label><input type="checkbox" name="lowesEnabled"> Lowe's scan every <input type="number" name="lowesEveryHours" min="3" max="12" step="1"> hours</label>
-        <label><input type="checkbox" name="clearanceInDeep"> Include the full clearance list in morning and deep scans</label>
-        <label><input type="checkbox" name="deepSunEnabled"> Sunday deep scan <input type="time" name="deepSunTime"></label>
-        <label><input type="checkbox" name="deepMonEnabled"> Monday deep scan <input type="time" name="deepMonTime"></label>
-        <label><input type="checkbox" name="morningEnabled"> Daily morning scan <input type="time" name="morningTime"></label>
-        <label>Morning scope
+        <p>Which scans run, on which days and at what times is set on the Scan page of the PennyScope program.</p>
+        <label><input type="checkbox" name="autoScans"> Run automatic scans</label>
+        <label><input type="checkbox" name="clearanceInDeep"> Include the full clearance list in deep scans and scans of all SKUs</label>
+        <label>Scan of all SKUs covers
           <select name="morningScope">
             <option value="full">Full catalog</option>
             <option value="hot">Hot watchlist only</option>
           </select>
         </label>
-        <label><input type="checkbox" name="watchEnabled"> Daytime watchlist scans</label>
-        <label>Daytime scans start <input type="time" name="watchStart"></label>
-        <label>Daytime scans end <input type="time" name="watchEnd"></label>
-        <label>Watchlist scan every, hours <input type="number" name="watchEveryHours" min="1" max="12" step="1"></label>
         <label>Watchlist cap SKUs <input type="number" name="watchCap" min="50" max="3000" step="50"></label>
       </fieldset>
       <fieldset>
@@ -157,6 +152,9 @@
         <p id="lowesNear">Leave empty to use the store already selected on lowes.com.</p>
         <label>Pages per scan <input type="number" name="lowesPages" min="1" max="120" step="1"></label>
         <label>Single-item checks per scan <input type="number" name="lowesChecks" min="0" max="100" step="1"></label>
+        <label>Deep scan, pages per store <input type="number" name="lowesDeepPages" min="10" max="300" step="10"></label>
+        <label>Deep scan, item checks per store <input type="number" name="lowesDeepChecks" min="0" max="200" step="5"></label>
+        <p>A deep scan reads every store listed above, one after another. More pages take longer and make a block more likely.</p>
       </fieldset>
       <fieldset>
         <legend>Alerts and websites</legend>

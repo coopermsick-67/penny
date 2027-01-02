@@ -339,7 +339,7 @@ test("clearance sweep: quiet baseline, then a find when a marked-down item leave
 test("Lowe's scan: checks reported items, reads pages, alerts on 2 cents and stops when refused", async () => {
   await idle();
   Object.assign(lowesPace, { settle: 0, min: 0, spread: 0 });
-  storageData.pennytool_v6_settings = { settingsVersion: 7, macSync: false, autoDownload: false, notifications: true, lowesPages: 2, lowesChecks: 1 };
+  storageData.pennytool_v6_settings = { settingsVersion: 7, macSync: false, autoDownload: false, notifications: true, lowesPages: 2, lowesChecks: 1, schedule: [{ id: "lo", what: "lowes", days: [0, 1, 2, 3, 4, 5, 6], mode: "every", every: 6 }] };
   await listeners.installed();
   const old = chrome.scripting.executeScript, oldGet = chrome.tabs.get, oldUpdate = chrome.tabs.update, oldCreate = chrome.tabs.create;
   const visited = [], removed = [];
@@ -375,7 +375,98 @@ test("Lowe's scan: checks reported items, reads pages, alerts on 2 cents and sto
     const stopped = await latest("lowes", 2);
     assert.equal(stopped.status, "blocked"); assert.equal(stopped.pages, 1);
     await idle();
-    await listeners.alarm({ name: "lowes" });
+    await listeners.alarm({ name: "scan:lo" });
     assert.equal((await dbGetAll("runs")).filter(r => r.type === "lowes").length, 2); // waits, no retry
   } finally { Object.assign(chrome.tabs, { get: oldGet, update: oldUpdate, create: oldCreate }); chrome.scripting.executeScript = old; }
+});
+
+test("Deep Lowe's scan: reads every store, never the same one twice, keeps its place after a refusal and lets due scans go first", async () => {
+  await idle();
+  Object.assign(lowesPace, { settle: 0, min: 0, spread: 0 });
+  const { metaSet, metaGet } = await import("../db.js");
+  const { DEFAULT_SOURCES, DEEP_SOURCES } = await import("../lowes.js");
+  const sources = DEFAULT_SOURCES.length + DEEP_SOURCES.length;
+  await metaSet("lowesHold", null);
+  delete storageData.pennytool_v6_checkpoint; storageData.pennytool_v6_run_queue = [];
+  const settings = { settingsVersion: 7, macSync: false, autoDownload: false, notifications: false, areaMode: "manual", enabledStores: ["3844"], lowesDeepChecks: 1, lowesDeepPages: 300 };
+  storageData.pennytool_v6_settings = { ...settings, lowesStores: "1664, 1160, 2649" };
+  const old = chrome.scripting.executeScript, saved = { get: chrome.tabs.get, update: chrome.tabs.update, create: chrome.tabs.create, remove: chrome.tabs.remove };
+  let visited = [], store = "1664", refuseAfter = Infinity, stuck = "", onVisit = null;
+  const entry = (id, n, now, was) => ({ product: { omniItemId: id, itemNumber: n, description: "Item " + n }, location: { price: { sellingPrice: now, wasPrice: was } } });
+  chrome.tabs.create = async o => ({ id: 7, status: "complete", active: false, url: o.url });
+  chrome.tabs.get = async id => id === 7 ? { id, status: "complete", active: false, url: "https://www.lowes.com/" } : saved.get(id);
+  chrome.tabs.update = async (id, o) => { if (o.url) { visited.push(o.url); if (onVisit) await onVisit(o.url); } };
+  chrome.tabs.remove = async () => {};
+  chrome.scripting.executeScript = async opts => {
+    const f = String(opts.func), url = visited[visited.length - 1] || "";
+    if (f.includes("my store")) { const want = url.split("/").pop(); if (want === stuck) return [{ result: false }]; store = want; return [{ result: true }]; }
+    if (!f.includes("__PRELOADED_STATE__")) return old(opts);
+    if (visited.length > refuseAfter) return [{ result: { title: "Access Denied", head: "" } }];
+    return [{ result: { title: "ok", head: "", cookieStore: store, cards: [], state: JSON.stringify({ itemList: [entry("5000000009", "645229", 5, 50)], pagination: { pageCount: 1 } }) } }];
+  };
+  const perStore = sources + 2; // the store page, one item check, every search once
+  try {
+    // A refusal in the second store stops everything and keeps the position.
+    refuseAfter = perStore + 10;
+    await sendMessage({ action: "runNow", type: "lowes-deep" });
+    let run = await latest("lowes-deep", 1);
+    assert.equal(run.status, "blocked"); assert.deepEqual(run.completedStores, ["L1664"]); assert.equal(visited.length, refuseAfter + 1);
+    await idle();
+    let plan = await metaGet("lowesDeepPlan");
+    assert.equal(plan.status, "blocked"); assert.deepEqual(plan.done, ["1664"]); const at = plan.pages; assert.equal(at, 8);
+    await listeners.alarm({ name: "watchdog" }); await idle();
+    assert.equal(visited.length, refuseAfter + 1, "nothing is opened during the wait");
+    // After the wait it carries on by itself, without repeating finished pages.
+    refuseAfter = Infinity; visited = [];
+    await metaSet("lowesHold", { until: Date.now() - 1, count: 1 });
+    await listeners.alarm({ name: "watchdog" });
+    run = await latest("lowes-deep", 2);
+    assert.equal(run.status, "finished", run.reason); assert.deepEqual(run.completedStores, ["L1160", "L2649"]);
+    assert.equal(visited.length, 1 + (sources - at) + perStore);
+    await idle();
+    assert.equal((await metaGet("lowesDeepPlan")).status, "finished");
+    assert.deepEqual([...new Set((await dbGetAll("state")).filter(r => r.sku === "645229").map(r => r.store))].sort(), ["L1160", "L1664", "L2649"]);
+
+    // A store that cannot be selected must not cause a second read of another store.
+    visited = []; stuck = "1160"; store = "1664";
+    await sendMessage({ action: "runNow", type: "lowes-deep" });
+    run = await latest("lowes-deep", 3);
+    assert.equal(run.status, "finished"); assert.deepEqual(run.completedStores, ["L1664", "L2649"]); assert.match(run.reason, /1160 could not be selected and was skipped/);
+    assert.equal(visited.length, perStore * 2 + 2);
+    await idle();
+
+    // Another scan that comes due runs between two stores.
+    visited = []; stuck = "";
+    onVisit = async () => { if (visited.length === 5) storageData.pennytool_v6_run_queue = ["watch"]; };
+    await sendMessage({ action: "runNow", type: "lowes-deep" });
+    run = await latest("lowes-deep", 5);
+    await idle();
+    const order = (await dbGetAll("runs")).filter(r => r.startedAt >= run.startedAt || ["lowes-deep", "watch"].includes(r.type)).sort((a, b) => a.finishedAt.localeCompare(b.finishedAt)).map(r => r.type).slice(-3);
+    assert.deepEqual(order, ["lowes-deep", "watch", "lowes-deep"]);
+    assert.equal((await metaGet("lowesDeepPlan")).status, "finished");
+    onVisit = null;
+
+    // One button, both retailers.
+    await sendMessage({ action: "runNow", type: "deep-both" });
+    await latest("lowes-deep", 6); await idle();
+    const last = (await dbGetAll("runs")).sort((a, b) => a.finishedAt.localeCompare(b.finishedAt)).slice(-2).map(r => r.type);
+    assert.deepEqual(last, ["deep", "lowes-deep"]);
+    // A scheduled entry for both stores runs each once, and an entry that is off does not run.
+    const both = { id: "six", what: "both", days: [0, 1, 2, 3, 4, 5, 6], mode: "every", every: 6, start: "00:00" };
+    storageData.pennytool_v6_settings = { ...settings, lowesPages: 1, lowesChecks: 0, schedule: [both, { ...both, id: "off", what: "lowes", on: false }] };
+    const count = async () => (await dbGetAll("runs")).length;
+    let before = await count();
+    await listeners.alarm({ name: "scan:off" }); await idle(); assert.equal(await count(), before);
+    assert.ok(alarms.has("scan:six") && !alarms.has("scan:off"));
+    await listeners.alarm({ name: "scan:six" }); await until(async () => await count() >= before + 2, "both scans"); await idle();
+    await new Promise(r => setTimeout(r, 300)); assert.equal(await count(), before + 2);
+    const pair = (await dbGetAll("runs")).sort((a, b) => a.finishedAt.localeCompare(b.finishedAt)).slice(-2).map(r => r.type);
+    assert.deepEqual(pair, ["clearance", "lowes"]);
+    // Home Depot on hold does not keep the scheduled Lowe's scan from running.
+    storageData.pennytool_v6_checkpoint = { ...storageData.pennytool_v6_checkpoint, status: "blocked", blockedAt: Date.now(), blockCount: 1 };
+    before = await count();
+    await listeners.alarm({ name: "scan:six" }); await until(async () => await count() >= before + 1, "Lowe's alone"); await idle();
+    assert.equal((await dbGetAll("runs")).sort((a, b) => a.finishedAt.localeCompare(b.finishedAt)).at(-1).type, "lowes");
+    delete storageData.pennytool_v6_checkpoint;
+  } finally { Object.assign(chrome.tabs, saved); chrome.scripting.executeScript = old; }
 });

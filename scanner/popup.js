@@ -10,7 +10,7 @@ async function refresh() {
     if (!s || !s.ok) return;
     $("status").textContent = s.progress.text;
     const next = (s.alarms || []).filter(a => !["watchdog", "mac-requests"].includes(a.name)).sort((a, b) => a.when.localeCompare(b.when))[0];
-    $("meta").textContent = s.unseen + " unseen finds" + (next ? ". Next scan: " + next.name + ", " + new Date(next.when).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" }) : "");
+    $("meta").textContent = s.unseen + " unseen finds" + (next ? ". Next scan: " + (next.label || next.name) + ", " + new Date(next.when).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" }) : "");
   } catch (e) { /* service worker waking up */ }
 }
 const run = type => () => chrome.runtime.sendMessage({ action: "runNow", type }).then(refresh);

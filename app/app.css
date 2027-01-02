@@ -84,8 +84,28 @@ ul.stores a{padding:.6rem}
 .state{font-size:clamp(2.4rem,6vw,3.6rem);margin:0}
 .progress{font-size:1.1rem;min-height:3.2em;max-width:75ch;font-variant-numeric:tabular-nums}
 .columns{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,24rem),1fr));gap:0 3rem}
-.times{display:grid;grid-template-columns:1fr auto;gap:.3rem 1rem}
-.times dt{font-weight:400}.times dd{color:var(--ink);font-weight:600;margin:0}
+ul.plans{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}
+ul.plans li{display:grid;grid-template-columns:auto 1fr auto auto;gap:.5rem 1rem;align-items:center;border-bottom:1px solid var(--line);padding:.8rem 0}
+ul.plans li.empty{display:block}
+ul.plans p{margin:0}
+ul.plans.off,ul.plans li.off h3,ul.plans li.off p{opacity:.65}
+.when{font-weight:600;font-variant-numeric:tabular-nums}
+.schedule .head{margin:2.25rem 0 .6rem}.schedule .head h2{margin:0}
+fieldset{border:0;padding:0;margin:1rem 0}
+legend{font-weight:600;padding:0;margin-bottom:.35rem}
+.wide{display:flex;flex-wrap:wrap;font-weight:600}
+input[type=radio]{width:1.15rem;min-height:0;height:1.15rem;accent-color:var(--ink);margin:0}
+.days{display:flex;flex-wrap:wrap;gap:.35rem}
+.days input{position:absolute;opacity:0}
+.days span{display:grid;place-items:center;min-width:3.4rem;min-height:44px;border:1px solid var(--soft);border-radius:3px;font-weight:600;cursor:pointer}
+.days input:checked+span{background:var(--tag);color:var(--tagink);border-color:var(--tag)}
+.days input:focus-visible+span{outline:3px solid var(--focus);outline-offset:2px}
+.days label{gap:0;position:relative}
+#planForm label:has([type=radio]){margin-right:1rem}
+#planForm .times{display:flex;flex-wrap:wrap;gap:.5rem 1rem;align-items:center;margin-top:.6rem}
+#planForm input[type=number]{width:5rem}
+#planForm [data-untime]{font:inherit;background:none;border:0;color:inherit;text-decoration:underline;cursor:pointer;min-height:44px}
+@media (max-width:620px){ul.plans li{grid-template-columns:auto 1fr auto}.when{grid-column:2;grid-row:2}}
 #cam video{width:min(100%,30rem);display:block;background:#000}
 dialog{border:0;padding:1.5rem;width:min(34rem,calc(100vw - 2rem));max-height:calc(100dvh - 2rem);overflow:auto;background:var(--card);color:var(--ink)}
 dialog::backdrop{background:#000a}

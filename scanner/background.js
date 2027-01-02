@@ -10,12 +10,13 @@ import { TRACKER_ORIGIN, syncRows, transferRows, uploadBatchInPage } from "./mac
 import { CATALOG_SKUS, ITEMID_MAP, STORES, STORE_NAME } from "./catalog.js";
 import {
   classifyTransition, enteredClearance, isHotRow, hotReason,
-  stageOf, categoryOf, scoreRows, rowsToCsv, notificationSummary, schedulePlan,
+  stageOf, categoryOf, scoreRows, rowsToCsv, notificationSummary,
   mergeCatalog, exactAisle, num, displayStock, pctOff, sanitizeSettings, storeHasPricedState, resumeAt,
-  staleBaselineDays, overdueAlarm, enqueueRun, dequeueRun, pruneSelection
+  staleBaselineDays, enqueueRun, dequeueRun, pruneSelection
 } from "./core.js";
 import { SWEEP_QUERY, PAGE_SIZE, SPLIT_ABOVE, navFor, sweepPlan, collectSweep, sweepSnapshot, vanished } from "./sweep.js";
-import { DEFAULT_SOURCES, cleanSource, pageUrl, searchUrl, readPage, worthKeeping, isLowesStore, lowesStoreKey, LOWES_ORIGIN } from "./lowes.js";
+import { DEFAULT_SOURCES, DEEP_SOURCES, cleanSource, pageUrl, searchUrl, readPage, worthKeeping, isLowesStore, lowesStoreKey, LOWES_ORIGIN } from "./lowes.js";
+import { schedulePlan, entryOf, missedScans, scansIn, SCAN_TYPES, ALARM } from "./schedule.js";
 import { STARTER, mergeLists, activeEntries } from "./lists.js";
 import { sweepInPage, readLowesPage, chooseLowesStore, deliverInPage } from "./inpage.js";
 import { dbGetAll, dbPut, dbPutMany, dbPutManyMulti, dbDelete, dbDeleteMany, metaGet, metaSet, stateMap, feedbackMap } from "./db.js";
@@ -62,20 +63,21 @@ async function queueRun(type) {
   return queue;
 }
 
+let draining = false;
 async function drainQueue() {
-  if (running) return;
-  const ck = await loadCheckpoint();
-  const got = await chrome.storage.local.get(QUEUE_KEY);
-  let { type, rest } = dequeueRun(got[QUEUE_KEY] || []);
-  if (ck && ck.status !== "finished") {
+  // Two callers must never take the same entry, or a scan would run twice.
+  if (running || preparing || draining) return;
+  draining = true;
+  let type;
+  try {
+    const ck = await loadCheckpoint();
+    const queue = (await chrome.storage.local.get(QUEUE_KEY))[QUEUE_KEY] || [];
     // A held Home Depot scan must not keep Lowe's waiting.
-    if (!(got[QUEUE_KEY] || []).includes("lowes")) return;
-    type = "lowes"; rest = got[QUEUE_KEY].filter(t => t !== "lowes");
-  }
-  if (!type) return;
-  await chrome.storage.local.set({ [QUEUE_KEY]: rest });
-  if (type === "lowes") { await runLowes("queued"); return; }
-  await setProgress("Running queued " + type + " scan that came due during the last scan.");
+    type = ck && ck.status !== "finished" ? queue.find(t => t.startsWith("lowes")) : dequeueRun(queue).type;
+    if (!type) return;
+    await chrome.storage.local.set({ [QUEUE_KEY]: queue.filter(t => t !== type) });
+  } finally { draining = false; }
+  if (type.startsWith("lowes")) { await runLowes("queued", type === "lowes-deep"); return; }
   await startRun(type, "queued");
 }
 
@@ -96,8 +98,8 @@ async function scheduleAlarms() {
   for (const item of plan) {
     chrome.alarms.create(item.alarm, { when: item.when.getTime() });
   }
-  for (const name of ["deep-sun", "deep-mon", "morning", "watch", "clearance", "lowes"]) {
-    if (!plan.some(item => item.alarm === name)) await chrome.alarms.clear(name);
+  for (const { name } of await chrome.alarms.getAll()) {
+    if (!["watchdog", "mac-requests"].includes(name) && !plan.some(item => item.alarm === name)) await chrome.alarms.clear(name);
   }
   return plan;
 }
@@ -834,7 +836,7 @@ async function startRun(type,trigger,resumeCk=null,request=null){
     if(!resumeCk&&!request) await queueRun(type);
     return {ok:false,queued:true};
   }
-  if(type==="lowes") return runLowes(trigger);
+  if(type==="lowes"||type==="lowes-deep") return runLowes(trigger,type==="lowes-deep");
   preparing=true;
   try{return await executeRun(type,trigger,resumeCk,request);}
   catch(e){
@@ -908,7 +910,7 @@ async function executeRun(type,trigger,resumeCk,request) {
   try {
     if (!resumeCk) {
       const runs = await dbGetAll("runs");
-      const lastFinished = runs.filter(r => r.status === "finished" && r.type !== "lowes")
+      const lastFinished = runs.filter(r => r.status === "finished" && !r.type.startsWith("lowes"))
         .sort((a, b) => String(b.finishedAt).localeCompare(String(a.finishedAt)))[0];
       ck.staleBaselineDays = lastFinished ? staleBaselineDays(lastFinished.finishedAt) : null;
     }
@@ -1210,22 +1212,55 @@ async function lowesSources() {
   return [...saved, ...DEFAULT_SOURCES];
 }
 
+// A deep Lowe's scan covers every chosen store. Its plan is saved after each
+// page, so a restart, a block or a more urgent scan never loses the position.
+const LOWES_PLAN = "lowesDeepPlan";
+async function lowesPlan() {
+  const plan = await metaGet(LOWES_PLAN, null);
+  return plan && plan.status !== "finished" && Date.now() - Date.parse(plan.startedAt) < 3 * 86400000 ? plan : null;
+}
+async function maybeResumeLowes() {
+  if (running || preparing) return false;
+  const plan = await lowesPlan();
+  if (!plan || plan.status === "failed") return false;
+  if (plan.status === "blocked") {
+    const hold = await metaGet("lowesHold", null);
+    if (!(await getSettings()).autoResume || (hold && hold.until > Date.now())) return false;
+  } else if (Date.now() - Date.parse(plan.updatedAt) < 5 * 60000) return false;
+  await runLowes("auto-resume", true);
+  return true;
+}
+
 // Lowe's scan. Opens normal lowes.com pages in one background tab: first the
 // reported 2 cent items and your best leads, then clearance pages in rotation.
-// Each run continues where the last one ended.
-async function runLowes(trigger) {
-  if (running || preparing) { await queueRun("lowes"); return { ok: false, queued: true }; }
+// The regular scan reads one store and continues where the last one ended.
+// The deep scan does the same at each store with more searches and more pages.
+async function runLowes(trigger, deep = false) {
+  const type = deep ? "lowes-deep" : "lowes";
+  if (running || preparing) { await queueRun(type); return { ok: false, queued: true }; }
+  running = true; // Claimed before the first wait, so two scans cannot start together.
   const settings = await getSettings();
   const hold = await metaGet("lowesHold", null);
-  if (hold && hold.until > Date.now() && trigger !== "manual") return { ok: false, reason: "cooling down" };
-  running = true;
+  let plan = null;
+  if (deep) {
+    plan = await lowesPlan() || { startedAt: new Date().toISOString(), updatedAt: "", status: "running", done: [], seen: [], checks: 0, pages: 0,
+      stores: settings.lowesStores.match(/\d{4}/g) || [""] };
+    plan.updatedAt = new Date().toISOString();
+  }
+  if (hold && hold.until > Date.now() && trigger !== "manual") {
+    if (plan) { plan.status = "blocked"; await metaSet(LOWES_PLAN, plan); await setProgress("Lowe's refused a recent scan. The deep Lowe's scan starts by itself after " + new Date(hold.until).toLocaleString() + ".", "blocked"); }
+    running = false;
+    return { ok: false, reason: "cooling down" };
+  }
+  const savePlan = async () => { if (plan) { plan.updatedAt = new Date().toISOString(); await metaSet(LOWES_PLAN, plan); } };
   const alive = setInterval(() => { chrome.runtime.getPlatformInfo(() => {}); }, 20000);
-  const run = { id: "lowes-" + Date.now(), type: "lowes", trigger, startedAt: new Date().toISOString(), status: "finished", reason: "",
-    stores: [], completedStores: [], skuCount: 0, scope: "lowes", findsCount: 0, baselineFindsCount: 0, staleBaselineDays: null, lookup: null, pages: 0, rows: 0 };
+  const run = { id: type + "-" + Date.now(), type, trigger, startedAt: new Date().toISOString(), status: "finished", reason: "",
+    stores: [], completedStores: [], skuCount: 0, scope: type, findsCount: 0, baselineFindsCount: 0, staleBaselineDays: null, lookup: null, pages: 0, rows: 0 };
   const finds = [], notes = [];
-  let tabId = null;
+  let tabId = null, yielded = false, where = "Lowe's: ";
   try {
-    await setProgress("Starting Lowe's scan.");
+    if (plan) { plan.status = "running"; await savePlan(); }
+    await setProgress(deep ? "Starting deep Lowe's scan." : "Starting Lowe's scan.");
     const feedback = await feedbackMap(), prevMap = await stateMap();
     const names = await storeNames();
     const lowesRows = () => Object.values(prevMap).filter(r => r.retailer === "lowes");
@@ -1234,12 +1269,12 @@ async function runLowes(trigger) {
     tabId = await lowesTab();
     const visit = async (url, text) => {
       await waitWhilePaused(null);
-      await setProgress("Lowe's: " + text);
+      await setProgress(where + text);
       await openLowes(tabId, url);
       const page = await readLowes(tabId);
       run.pages++;
       if (page.blocked) throw Object.assign(Error("Lowe's refused the page (" + page.blocked + ")"), { refused: true });
-      if (page.store && !run.stores.includes(page.store)) { run.stores.push(page.store); run.completedStores.push(page.store); }
+      if (page.store && !run.stores.includes(page.store)) run.stores.push(page.store);
       return page;
     };
     const save = async rows => {
@@ -1250,82 +1285,137 @@ async function runLowes(trigger) {
       if (fresh.length) finds.push(...await applyStoreRows(fresh, run.id, prevMap, {}, feedback, true, { retailer: "lowes" }));
       if (known.length) finds.push(...await applyStoreRows(known, run.id, prevMap, {}, feedback, false, { retailer: "lowes" }));
     };
-
-    const wantedStores = settings.lowesStores.match(/\d{4}/g) || [];
-    if (wantedStores.length) {
-      const turn = await metaGet("lowesStoreTurn", 0), want = wantedStores[turn % wantedStores.length];
-      await metaSet("lowesStoreTurn", (turn + 1) % wantedStores.length);
-      await setProgress("Lowe's: switching to " + (names["L" + want] || "store " + want) + ".");
+    const chooseStore = async want => {
+      await setProgress(where + "switching to " + (names["L" + want] || "store " + want) + ".");
       await openLowes(tabId, LOWES_ORIGIN + "/store/" + want);
       const pressed = await chrome.scripting.executeScript({ target: { tabId }, func: chooseLowesStore });
       await sleep(lowesPace.min);
-      if (!(pressed[0] && pressed[0].result)) notes.push("Store " + want + " could not be selected. Results were saved under the store lowes.com showed.");
-    }
+      return !!(pressed[0] && pressed[0].result);
+    };
+    const needStore = () => Error("lowes.com did not say which store its prices are for. Choose your store there, then scan again.");
 
-    // 1. Direct checks: reported 2 cent items, then your own deep markdowns.
-    const misses = await metaGet("lowesMisses", {});
-    const week = Date.now() - 7 * 86400000;
-    const own = lowesRows().filter(r => stageOf(r) === "cent" || (pctOff(r) ?? 0) >= 75)
-      .sort((a, b) => String(a.observedAt).localeCompare(String(b.observedAt)));
-    const targets = new Map();
-    for (const e of lists) if (!(misses[e.id] > week)) targets.set(e.id, { id: e.id, name: e.name, url: searchUrl(e.id) });
-    for (const r of own) if (!targets.has(r.sku)) targets.set(r.sku, { id: r.sku, name: r.name, url: r.link || searchUrl(r.sku) });
-    const all = [...targets.values()], from = all.length ? (await metaGet("lowesCheckTurn", 0)) % all.length : 0;
-    const turn = all.slice(from).concat(all.slice(0, from)).slice(0, settings.lowesChecks);
-    let n = 0;
-    for (const t of turn) {
-      const page = await visit(t.url, "checking item " + t.id + " (" + ++n + "/" + turn.length + ")");
-      const match = page.rows.filter(r => r.sku === t.id || r.itemId === t.id);
-      if (!match.length) misses[t.id] = Date.now(); else delete misses[t.id];
-      if (match.length && !match[0].store) throw Error("lowes.com did not say which store its prices are for. Choose your store there, then scan again.");
-      await save(match.map(r => r.name ? r : { ...r, name: t.name || "" }));
-      await metaSet("lowesCheckTurn", (from + n) % Math.max(1, all.length));
-    }
-    for (const k of Object.keys(misses)) if (misses[k] < week) delete misses[k];
-    await metaSet("lowesMisses", misses);
+    // Direct checks: reported 2 cent items, then your own deep markdowns.
+    // Calls `onPage` with each page and stops when it returns false.
+    const checkItems = async ({ store, cap, from = 0, skipMisses, onPage }) => {
+      const misses = await metaGet("lowesMisses", {}), week = Date.now() - 7 * 86400000;
+      const own = lowesRows().filter(r => (!store || r.store === store) && (stageOf(r) === "cent" || (pctOff(r) ?? 0) >= 75))
+        // A deep scan can be interrupted, so its order must not change as prices update.
+        .sort((a, b) => plan ? a.sku.localeCompare(b.sku) : String(a.observedAt).localeCompare(String(b.observedAt)));
+      const targets = new Map();
+      for (const e of lists) if (!skipMisses || !(misses[e.id] > week)) targets.set(e.id, { id: e.id, name: e.name, url: searchUrl(e.id) });
+      for (const r of own) if (!targets.has(r.sku)) targets.set(r.sku, { id: r.sku, name: r.name, url: r.link || searchUrl(r.sku) });
+      const all = [...targets.values()], start = all.length && !plan ? from % all.length : 0;
+      const turn = plan ? all.slice(from, cap) : all.slice(start).concat(all.slice(0, start)).slice(0, cap);
+      let n = 0;
+      for (const t of turn) {
+        const page = await visit(t.url, "checking item " + t.id + " (" + (++n + (plan ? from : 0)) + "/" + (turn.length + (plan ? from : 0)) + ")");
+        const match = page.rows.filter(r => r.sku === t.id || r.itemId === t.id);
+        if (!match.length) misses[t.id] = Date.now(); else delete misses[t.id];
+        if (match.length && !match[0].store) throw needStore();
+        if (await onPage(page, { n, start, count: all.length }) === false) break;
+        await save(match.map(r => r.name ? r : { ...r, name: t.name || "" }));
+      }
+      for (const k of Object.keys(misses)) if (misses[k] < week) delete misses[k];
+      await metaSet("lowesMisses", misses);
+      return new Set(targets.keys());
+    };
 
-    // 2. Clearance pages.
-    const sources = await lowesSources();
-    const cursor = await metaGet("lowesCursor", { source: 0, page: 0 });
-    let index = cursor.source % sources.length, pageNo = cursor.page || 0, last = "", unreadable = 0, finished = 0;
-    const tracked = new Set([...targets.keys(), ...lowesRows().map(r => r.sku)]);
-    for (let i = 0; i < settings.lowesPages && finished < sources.length; i++) {
-      const source = sources[index];
-      const page = await visit(pageUrl(source.url, pageNo), source.name + ", page " + (pageNo + 1) + (page0(source) ? "/" + page0(source) : ""));
-      if (page.pages) source.pages = page.pages;
-      const signature = page.rows.map(r => r.sku).join();
-      run.skuCount += page.rows.length;
-      if (page.rows.length && !page.rows.some(r => r.store)) throw Error("lowes.com did not say which store its prices are for. Choose your store there, then scan again.");
-      const repeat = signature && signature === last;
-      if (!repeat) await save(page.rows.filter(r => worthKeeping(r, tracked)));
-      unreadable = page.rows.length ? 0 : unreadable + 1;
-      last = signature;
-      if (!page.rows.length || repeat || (page.pages && pageNo + 1 >= page.pages) || pageNo >= 39) { index = (index + 1) % sources.length; pageNo = 0; last = ""; finished++; }
-      else pageNo++;
-      await metaSet("lowesCursor", { source: index, page: pageNo });
-      if (unreadable >= 4) throw Error("Four Lowe's pages in a row had no readable products. The page layout may have changed.");
+    // Clearance pages, continuing at the saved cursor. Ends after one full lap.
+    const readClearance = async ({ sources, cap, used = 0, cursorKey, checked, onPage }) => {
+      const cursor = await metaGet(cursorKey, { source: 0, page: 0 });
+      let index = cursor.source % sources.length, pageNo = cursor.page || 0, last = "", unreadable = 0;
+      let finished = plan ? plan.finished || 0 : 0;
+      const tracked = new Set([...checked, ...lowesRows().map(r => r.sku)]);
+      for (let i = used; i < cap && finished < sources.length; i++) {
+        const source = sources[index];
+        const page = await visit(pageUrl(source.url, pageNo), source.name + ", page " + (pageNo + 1) + (page0(source) ? "/" + page0(source) : ""));
+        if (page.pages) source.pages = page.pages;
+        const signature = page.rows.map(r => r.sku).join();
+        if (page.rows.length && !page.rows.some(r => r.store)) throw needStore();
+        if (await onPage(page) === false) return;
+        run.skuCount += page.rows.length;
+        const repeat = signature && signature === last;
+        if (!repeat) await save(page.rows.filter(r => worthKeeping(r, tracked)));
+        unreadable = page.rows.length ? 0 : unreadable + 1;
+        last = signature;
+        if (!page.rows.length || repeat || (page.pages && pageNo + 1 >= page.pages) || pageNo >= 39) { index = (index + 1) % sources.length; pageNo = 0; last = ""; finished++; }
+        else pageNo++;
+        await metaSet(cursorKey, { source: index, page: pageNo });
+        if (plan) { plan.pages++; plan.finished = finished; await savePlan(); }
+        if (unreadable >= (plan ? 6 : 4)) throw Error((plan ? "Six" : "Four") + " Lowe's pages in a row had no readable products. The page layout may have changed.");
+      }
+    };
+
+    if (!plan) {
+      const wanted = settings.lowesStores.match(/\d{4}/g) || [];
+      if (wanted.length) {
+        const turn = await metaGet("lowesStoreTurn", 0), want = wanted[turn % wanted.length];
+        await metaSet("lowesStoreTurn", (turn + 1) % wanted.length);
+        if (!await chooseStore(want)) notes.push("Store " + want + " could not be selected. Results were saved under the store lowes.com showed.");
+      }
+      const checked = await checkItems({ cap: settings.lowesChecks, from: await metaGet("lowesCheckTurn", 0), skipMisses: true,
+        onPage: (page, { n, start, count }) => metaSet("lowesCheckTurn", (start + n) % Math.max(1, count)) });
+      await readClearance({ sources: await lowesSources(), cap: settings.lowesPages, cursorKey: "lowesCursor", checked, onPage: () => {} });
+      run.completedStores = [...run.stores];
+    } else {
+      const sources = [...await lowesSources(), ...DEEP_SOURCES];
+      while (plan.done.length < plan.stores.length) {
+        const want = plan.stores[plan.done.length];
+        where = "Lowe's store " + (plan.done.length + 1) + " of " + plan.stores.length + (want ? " (" + (names["L" + want] || want).replace(/^Lowe's (of )?/, "") + ")" : "") + ": ";
+        if (want) await chooseStore(want);
+        // The page says which store it priced. If switching did not work, a store
+        // that was already read is not read twice.
+        let shown = "", skipped = false;
+        const onStore = page => {
+          if (shown || !page.store) return true;
+          shown = page.store;
+          if (want && shown !== "L" + want) {
+            skipped = plan.seen.includes(shown) || plan.stores.slice(plan.done.length + 1).includes(shown.slice(1));
+            notes.push("Store " + want + " could not be selected" + (skipped ? " and was skipped." : ", so " + (names[shown] || shown) + " was read instead."));
+          }
+          return !skipped;
+        };
+        const checked = await checkItems({ store: want ? "L" + want : "", cap: settings.lowesDeepChecks, from: plan.checks, skipMisses: false,
+          onPage: async page => { if (!onStore(page)) return false; plan.checks++; await savePlan(); } });
+        if (!skipped) await readClearance({ sources, cap: settings.lowesDeepPages, used: plan.pages, cursorKey: "lowesCursor:" + (want || "current"), checked, onPage: onStore });
+        if (!skipped && shown) { plan.seen.push(shown); run.completedStores.push(shown); }
+        plan.done.push(want); plan.checks = 0; plan.pages = 0; plan.finished = 0;
+        await savePlan();
+        // Let scans that came due in the meantime go first, then carry on.
+        const waiting = (await chrome.storage.local.get(QUEUE_KEY))[QUEUE_KEY] || [];
+        if (plan.done.length < plan.stores.length && waiting.some(t => !t.startsWith("lowes"))) { yielded = true; break; }
+      }
+      if (!run.stores.length && !yielded) throw needStore();
+      if (!yielded) plan.status = "finished";
+      await savePlan();
     }
     await metaSet("lowesHold", null);
-    await setProgress("Done. Lowe's scan read " + run.pages + " pages and saved " + run.rows + " markdowns. " + finds.filter(f => !f.baseline).length + " new. " + notes.join(" "), "idle");
+    const fresh = finds.filter(f => !f.baseline).length;
+    await setProgress(yielded ? "Deep Lowe's scan finished " + plan.done.length + " of " + plan.stores.length + " stores. It continues after the scan that is waiting." :
+      "Done. " + (deep ? "Deep Lowe's" : "Lowe's") + " scan read " + run.pages + " pages" + (deep ? " at " + run.completedStores.length + (run.completedStores.length === 1 ? " store" : " stores") : "") +
+      " and saved " + run.rows + " markdowns. " + fresh + " new. " + notes.join(" "), "idle");
   } catch (e) {
     run.status = e.refused ? "blocked" : "failed";
     run.reason = String(e.message || e).slice(0, 200);
+    if (plan) { plan.status = run.status; await savePlan(); }
     if (e.refused) {
       const count = Math.min(3, ((hold && hold.count) || 0) + 1);
       await metaSet("lowesHold", { until: Date.now() + [6, 12, 24][count - 1] * 3600000, count });
     }
-    await setProgress("Lowe's scan stopped. " + run.reason + (e.refused ? " It waits at least 6 hours before the next scheduled try." : ""), "blocked");
+    await setProgress((deep ? "Deep Lowe's" : "Lowe's") + " scan stopped. " + run.reason + (e.refused ? " It waits at least 6 hours before the next scheduled try." : "") +
+      (plan ? " Its position is saved." : ""), "blocked");
     await notifyOnceBlocked(run.reason, "lowes");
   } finally {
     clearInterval(alive);
     run.finishedAt = new Date().toISOString();
-    run.reason = run.reason || notes.join(" ");
+    run.reason = (run.reason || notes.join(" ")).slice(0, 600);
     run.findsCount = finds.filter(f => !f.baseline).length;
     run.baselineFindsCount = finds.length - run.findsCount;
     await dbPut("runs", run);
     const t = tabId ? await chrome.tabs.get(tabId).catch(() => null) : null;
     if (t && !t.active) await chrome.tabs.remove(tabId).catch(() => {});
     await chrome.storage.local.remove(LOWES_TAB);
+    if (yielded) await queueRun("lowes-deep");
     running = false;
     if (finds.length) await announceFinds(finds, settings, { type: "lowes" });
     await updateBadge();
@@ -1391,8 +1481,17 @@ chrome.runtime.onInstalled.addListener(async () => {
   await setProgress("PennyScope scanner is installed and scheduled. Open the dashboard to check your stores.", "idle");
 });
 
+// Runs one or more scans back to back. Only one scan is ever active. If Home
+// Depot is being held after a block, Lowe's still gets its turn.
+async function runScans(types, trigger) {
+  const [first, ...rest] = types;
+  for (const type of rest) await queueRun(type);
+  await handleScheduled(first, trigger);
+  if (rest.length) await drainQueue();
+}
+
 async function handleScheduled(type, trigger) {
-  if (type === "lowes") { await runLowes(trigger); return; }
+  if (type.startsWith("lowes")) { await runLowes(trigger, type === "lowes-deep"); return; }
   const ck = await loadCheckpoint();
   if (ck && ck.status === "blocked") {
     // Never overwrite a blocked checkpoint with a fresh run. That would
@@ -1419,18 +1518,16 @@ chrome.runtime.onStartup.addListener(async () => {
   // rescheduling, or rescheduling overwrites the missed alarm and the
   // catch-up run never happens.
   const existing = await chrome.alarms.getAll().catch(() => []);
-  const missed = overdueAlarm(existing);
+  const missed = missedScans(existing, await getSettings());
   await scheduleAlarms();
   await updateBadge();
   setTimeout(() => {
     launch((async () => {
       const resumed = await maybeResume("startup");
-      if (!resumed && missed) {
-        await setProgress("Chrome was closed for the scheduled " + missed.type + " scan. Running it now as catch-up.");
-        await handleScheduled(missed.type, "missed-alarm");
-      } else if (missed && missed.type !== "watch") {
-        await queueRun(missed.type);
-      }
+      if (!missed.length) return;
+      if (resumed) { for (const type of missed) await queueRun(type); return; }
+      await setProgress("PennyScope was closed when a scan was due. Running it now.");
+      await runScans(missed, "missed-alarm");
     })());
   }, 15000);
 });
@@ -1452,14 +1549,17 @@ chrome.alarms.onAlarm.addListener(async alarm => {
   if (alarm.name === "watchdog") {
     // Chrome can stop an idle worker mid-scan. Pick the work up again.
     if (running || preparing) return;
-    launch(maybeResume("watchdog").then(resumed => resumed ? null : drainQueue()));
+    launch((async () => {
+      if (await maybeResume("watchdog")) return;
+      const ck = await loadCheckpoint(), queued = (await chrome.storage.local.get(QUEUE_KEY))[QUEUE_KEY] || [];
+      const ready = ck && ck.status !== "finished" ? queued.some(t => t.startsWith("lowes")) : queued.length;
+      if (ready) await drainQueue(); else await maybeResumeLowes();
+    })());
     return;
   }
-  const typeByAlarm = { "deep-sun": "deep", "deep-mon": "deep", "morning": "morning", "watch": "watch", "clearance": "clearance", "lowes": "lowes" };
-  const type = typeByAlarm[alarm.name];
+  const entry = entryOf(await getSettings(), alarm.name);
   await scheduleAlarms();
-  if (!type) return;
-  await handleScheduled(type, "alarm");
+  if (entry && entry.on) await runScans(scansIn(entry.what), "alarm");
 });
 
 chrome.notifications.onClicked.addListener(async id => {
@@ -1487,20 +1587,28 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         sendResponse({
           ok: true, running, progress: got[STATUS_KEY] || progress, paused: !!got[PAUSE_KEY],
           macSync: got[MAC_SYNC_KEY] || null, settings, checkpoint: ck ? { ...ck, skus: undefined } : null,
-          alarms: alarms.map(a => ({ name: a.name, when: new Date(a.scheduledTime).toISOString() })),
+          alarms: alarms.map(a => ({ name: a.name, label: a.name.startsWith(ALARM) ? SCAN_TYPES[(entryOf(settings, a.name) || {}).what] || "" : "", when: new Date(a.scheduledTime).toISOString() })),
           lastRun: runs.sort((a, b) => String(b.finishedAt).localeCompare(String(a.finishedAt)))[0] || null,
           catalogCount: catalog.length, mappedCount: catalog.filter(s => mapped[s]).length,
-          hotCount: Object.keys(hot).length, unseen, queue: got[QUEUE_KEY] || []
+          hotCount: Object.keys(hot).length, unseen, queue: got[QUEUE_KEY] || [], lowesPlan: await lowesPlan()
         });
       } else if (msg.action === "syncMac") {
         launch(syncMac(!!msg.all));
         sendResponse({ ok:true, started:true });
       } else if (msg.action === "runNow") {
-        const type = ["deep", "morning", "watch", "discovery", "clearance", "lowes"].includes(msg.type) ? msg.type : "watch";
+        const type = ["deep", "morning", "watch", "discovery", "clearance", "lowes", "lowes-deep", "deep-both", "both"].includes(msg.type) ? msg.type : "watch";
         const ck = await loadCheckpoint();
-        if (type === "lowes") {
-          launch(runLowes("manual"));
+        if (type === "lowes" || type === "lowes-deep") {
+          launch(runLowes("manual", type === "lowes-deep"));
           sendResponse({ ok: true, queued: running });
+        } else if (scansIn(type).length > 1) {
+          const [first, second] = scansIn(type);
+          await queueRun(second);
+          if (ck && ck.status !== "finished" && !running) {
+            // The held Home Depot scan keeps its place. Lowe's does not have to wait for it.
+            launch(drainQueue());
+            sendResponse({ ok: true, held: true });
+          } else { launch(startRun(first, "manual")); sendResponse({ ok: true, queued: running }); }
         } else if (ck && ck.status !== "finished" && !running) {
           await setProgress("An unfinished " + ck.type + " scan checkpoint exists (" +
             ck.completedStores.length + "/" + ck.stores.length + " stores done). Resume it, or clear the checkpoint, before starting a " + type + " scan.", "blocked");
@@ -1550,7 +1658,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         sendResponse({ ok: true });
       } else if (msg.action === "settingsChanged") {
         const plan = await scheduleAlarms();
-        sendResponse({ ok: true, plan: plan.map(p => ({ alarm: p.alarm, when: p.when.toISOString() })) });
+        sendResponse({ ok: true, plan: plan.map(p => ({ alarm: p.alarm, label: SCAN_TYPES[p.type], when: p.when.toISOString() })) });
       } else if (msg.action === "markSeen") {
         const finds = await dbGetAll("finds");
         const unseen = finds.filter(f => !f.seen).map(f => ({ ...f, seen: true }));

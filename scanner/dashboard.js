@@ -66,7 +66,7 @@ async function refreshStatus() {
     if (!s || !s.ok) return;
     $("status").textContent = s.progress.text;
     const next = (s.alarms || []).filter(a => !["watchdog", "mac-requests"].includes(a.name)).sort((a, b) => a.when.localeCompare(b.when))
-      .map(a => a.name + " " + new Date(a.when).toLocaleString()).join(" | ");
+      .map(a => (a.label || a.name) + " " + new Date(a.when).toLocaleString()).join(" | ");
     const coverage = s.catalogCount ? Math.round(s.mappedCount / s.catalogCount * 100) : 0;
     $("meta").textContent =
       "Catalog " + s.catalogCount + " SKUs, " + s.mappedCount + " price-mapped (" + coverage + "%), " +
@@ -329,12 +329,15 @@ async function saveSettings(ev) {
   settings = sanitizeSettings(next, STORES.map(x => x.id));
   // Must be asked from the click itself, before anything else is awaited.
   const allowed = settings.siteUrl ? await chrome.permissions.request({ origins: [new URL(settings.siteUrl).protocol + "//" + new URL(settings.siteUrl).hostname + "/*"] }).catch(() => false) : true;
+  // The schedule is edited on another page, so keep what is stored there now.
+  const stored = (await chrome.storage.local.get(SETTINGS_KEY))[SETTINGS_KEY];
+  if (stored) settings.schedule = sanitizeSettings(stored).schedule;
   await chrome.storage.local.set({ [SETTINGS_KEY]: settings });
   fillSettings();
   const res = await chrome.runtime.sendMessage({ action: "settingsChanged" });
   showNearLowes();
   $("settingsResult").textContent = (allowed ? "" : "Site access was not allowed, so deals will not be sent there. ") + "Saved. Next scans: " +
-    ((res && res.plan) || []).map(p => p.alarm + " " + new Date(p.when).toLocaleString()).join(" | ");
+    ((res && res.plan) || []).map(p => p.label + " " + new Date(p.when).toLocaleString()).join(" | ");
   await refreshStatus();
 }
 
@@ -424,6 +427,8 @@ function wire() {
   $("runWatch").onclick = () => runNow("watch");
   $("runMorning").onclick = () => runNow("morning");
   $("runDeep").onclick = () => runNow("deep");
+  $("runDeepBoth").onclick = () => runNow("deep-both");
+  $("runLowesDeep").onclick = () => runNow("lowes-deep");
   $("clearCheckpointBtn").onclick = async () => {
     await chrome.runtime.sendMessage({ action: "clearCheckpoint" });
     await refreshStatus();

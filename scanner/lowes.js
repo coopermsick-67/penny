@@ -15,6 +15,15 @@ export const DEFAULT_SOURCES = [
   "clearance vanities", "clearance hardware", "clearance paint", "clearance appliances", "clearance outdoor",
   "clearance holiday", "clearance electrical", "clearance plumbing", "clearance blinds", "clearance storage"
 ].map(term => ({ name: term, url: LOWES_ORIGIN + "/search?searchTerm=" + encodeURIComponent(term) }));
+// Only the deep scan reads these as well.
+export const DEEP_SOURCES = [
+  "clearance power tools", "clearance hand tools", "clearance tool storage", "clearance ceiling fans", "clearance light bulbs",
+  "clearance doors", "clearance windows", "clearance door hardware", "clearance cabinets", "clearance countertops", "clearance sinks",
+  "clearance showers", "clearance bathroom accessories", "clearance toilets", "clearance rugs", "clearance curtains", "clearance furniture",
+  "clearance patio furniture", "clearance grills", "clearance garden", "clearance lawn mowers", "clearance heaters",
+  "clearance air conditioners", "clearance smart home", "clearance safety", "clearance building materials", "clearance moulding",
+  "clearance automotive", "clearance cleaning", "clearance home decor", "clearance wallpaper", "closeout"
+].map(term => ({ name: term, url: LOWES_ORIGIN + "/search?searchTerm=" + encodeURIComponent(term) }));
 
 export const lowesStoreKey = id => /^\d{1,4}$/.test(String(id ?? "").trim()) && Number(id) > 0 ? "L" + String(id).trim().padStart(4, "0") : "";
 export const isLowesStore = store => /^L\d{4}$/.test(String(store || ""));

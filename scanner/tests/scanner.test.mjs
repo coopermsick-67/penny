@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { collectSweep, sweepPlan, sweepSnapshot, vanished, parseProduct, navFor } from "../sweep.js";
-import { stageOf, pctOff, classifyTransition, sanitizeSettings, resumeAt, cleanSiteUrl, schedulePlan, scoreRows } from "../core.js";
+import { stageOf, pctOff, classifyTransition, sanitizeSettings, resumeAt, cleanSiteUrl, scoreRows } from "../core.js";
 import { readPage, normalizeEntry, rowsFromState, rowsFromCards, isTwoCent, worthKeeping, cleanSource, pageUrl, price } from "../lowes.js";
 import { parsePennyText, mergeLists, activeEntries, pennyBoard, STARTER, findDay } from "../lists.js";
 
@@ -131,9 +131,6 @@ test("settings, schedule and self-healing waits", () => {
   assert.equal(s.requireSignIn, false); assert.equal(s.lowesStores, "1664, 0016"); assert.equal(s.lowesPages, 120); assert.equal(s.siteUrl, "https://a.vercel.app/");
   assert.equal(sanitizeSettings({ ...s, requireSignIn: true }).requireSignIn, true);
   assert.equal(cleanSiteUrl("javascript:alert(1)"), ""); assert.equal(cleanSiteUrl("http://evil.test"), "");
-  const plan = schedulePlan(s, new Date(2027, 0, 2, 10, 0));
-  const due = Object.fromEntries(plan.map(p => [p.type, p.when]));
-  assert.ok(due.clearance > new Date(2027, 0, 2, 10, 0) && due.lowes > new Date(2027, 0, 2, 10, 0));
   assert.equal(resumeAt({ status: "running" }), null);
   assert.equal(resumeAt({ status: "blocked", blockedAt: 0 + 1000, blockCount: 1 }), 1000 + 6 * 3600000);
   assert.equal(resumeAt({ status: "blocked", blockedAt: 1000, blockCount: 9 }), 1000 + 24 * 3600000);

@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   classifyTransition, scoreRow, scoreRows, stageOf, rowsToCsv, CSV_HEADER,
-  notificationSummary, nextDaily, nextWeekly, nextWatch, schedulePlan,
+  notificationSummary,
   DEFAULT_SETTINGS, parseSkuText, locationLabel, compareAisleBay, categoryOf,
   isHotRow, registerEstimate
 } from "../core.js";
@@ -136,20 +136,6 @@ test("csv keeps v5 header first and quotes names", () => {
   assert.match(lines[1], /"Faucet, ""Chrome"""/);
 });
 
-test("schedule math: daily, weekly, watch slots", () => {
-  const wed = new Date(2026, 11, 30, 18, 0, 0);
-  assert.equal(nextDaily("07:00", wed).getDate(), 31);
-  assert.equal(nextDaily("22:00", wed).getDate(), 30);
-  const sun = nextWeekly(0, "22:00", wed);
-  assert.equal(sun.getDay(), 0);
-  assert.ok(sun > wed);
-  const mon = nextWeekly(1, "05:30", wed);
-  assert.equal(mon.getDay(), 1);
-  const watch = nextWatch(DEFAULT_SETTINGS, wed);
-  assert.equal(watch.getHours(), 21);
-  const plan = schedulePlan(DEFAULT_SETTINGS, wed);
-  assert.deepEqual(plan.map(p => p.alarm), ["clearance", "lowes", "deep-sun", "deep-mon", "morning", "watch"]);
-});
 
 test("import parsing cleans dashes and dedupes", () => {
   const parsed = parseSkuText("1014-896-259\n1014896259\n1000206761,326123456\njunk");
@@ -169,7 +155,7 @@ test("notification summary groups stores and names top item", () => {
 });
 
 import {
-  sanitizeSettings, storeHasPricedState, staleBaselineDays, overdueAlarm,
+  sanitizeSettings, storeHasPricedState, staleBaselineDays,
   enqueueRun, dequeueRun, pruneSelection, displayStock
 } from "../core.js";
 
@@ -225,29 +211,19 @@ test("category catches showerhead and desk lamp", () => {
 
 test("sanitizeSettings clamps bad values and drops unknown stores", () => {
   const s = sanitizeSettings({
-    concurrency: 99, watchEveryHours: 0, watchCap: 5, deepLookupCap: -4,
-    morningTime: "25:99", morningScope: "everything",
+    concurrency: 99, watchCap: 5, deepLookupCap: -4,
+    morningTime: "25:99", watchEveryHours: 0, morningScope: "everything",
     enabledStores: ["3844", "3844", "9999"], radiusPreset: "25"
   }, ["3844", "3812"]);
   assert.equal(s.concurrency, 6);
-  assert.equal(s.watchEveryHours, 1);
   assert.equal(s.watchCap, 50);
   assert.equal(s.deepLookupCap, 0);
-  assert.equal(s.morningTime, "07:00");
+  assert.equal("morningTime" in s, false);
   assert.equal(s.morningScope, "full");
   assert.deepEqual(s.enabledStores, ["3844"]);
   assert.equal("radiusPreset" in s, false);
 });
 
-test("watch window crossing midnight schedules slots", () => {
-  const settings = { ...DEFAULT_SETTINGS, watchStart: "21:00", watchEnd: "03:00", watchEveryHours: 3 };
-  const evening = new Date(2026, 11, 30, 20, 0, 0);
-  assert.equal(nextWatch(settings, evening).getHours(), 21);
-  const late = new Date(2026, 11, 30, 23, 30, 0);
-  const next = nextWatch(settings, late);
-  assert.equal(next.getDate(), 31);
-  assert.equal(next.getHours(), 0);
-});
 
 test("baseline store detection ignores aisle-only state", () => {
   const rows = [{ store: "3844", status: "AISLEBAY" }, { store: "3812", status: "ACTIVE" }];
@@ -263,17 +239,6 @@ test("stale baseline days only past threshold", () => {
   assert.equal(staleBaselineDays("", now), null);
 });
 
-test("overdue alarm picks deep over morning over watch", () => {
-  const now = 1000000;
-  const alarms = [
-    { name: "watch", scheduledTime: now - 1000 },
-    { name: "morning", scheduledTime: now - 2000 },
-    { name: "deep-sun", scheduledTime: now - 3000 },
-    { name: "deep-mon", scheduledTime: now + 5000 }
-  ];
-  assert.equal(overdueAlarm(alarms, now).type, "deep");
-  assert.equal(overdueAlarm([{ name: "watch", scheduledTime: now + 1 }], now), null);
-});
 
 test("run queue dedupes and orders deep first", () => {
   let q = enqueueRun([], "watch");

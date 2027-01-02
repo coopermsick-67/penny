@@ -10,6 +10,7 @@
 //   Aisle and bay are never invented.
 // - Suspect online aggregate stock shows as Stock unknown.
 
+import { DEFAULT_SCHEDULE, cleanSchedule } from "./schedule.js";
 export const CSV_HEADER = "store,sku,itemId,name,price,clearance,status,penny,aisle,stockQty,pickupQty,availability,isInStock,isLimitedQuantity,flagPennyFingerprint,flag50PlusUnder2,flagDeep75,pctOff,stage,confidence,confidenceBand,confidenceReasons,stockSource,stockLocationId,rawPickupQty,deliveryFulfillable,pickupFulfillable,observedAt,source,aisleObservedAt,aisleSource,score,category,isNew,transition,feedback,locationLabel,registerEstimate,retailer,lastClearance,lastClearanceAt";
 
 export const DEFAULT_SETTINGS = {
@@ -20,17 +21,7 @@ export const DEFAULT_SETTINGS = {
   notifications: true,
   autoDownload: true,
   macSync: true,
-  deepSunEnabled: true,
-  deepSunTime: "22:00",
-  deepMonEnabled: true,
-  deepMonTime: "05:30",
-  morningEnabled: true,
-  morningTime: "07:00",
   morningScope: "full",
-  watchEnabled: true,
-  watchStart: "09:00",
-  watchEnd: "21:00",
-  watchEveryHours: 3,
   watchCap: 800,
   deepLookupCap: 1200,
   morningLookupCap: 200,
@@ -39,17 +30,17 @@ export const DEFAULT_SETTINGS = {
   morningAisleUnmapped: false,
   watchAisleUnmapped: false,
   requireSignIn: false,
-  clearanceEnabled: true,
-  clearanceEveryHours: 4,
+  autoScans: true,
+  schedule: DEFAULT_SCHEDULE,
   clearanceInDeep: true,
-  lowesEnabled: true,
-  lowesEveryHours: 6,
   lowesPages: 30,
   lowesChecks: 25,
+  lowesDeepPages: 80,
+  lowesDeepChecks: 60,
   lowesStores: "",
   autoResume: true,
   siteUrl: "",
-  settingsVersion: 7
+  settingsVersion: 8
 };
 
 export function num(v) {
@@ -461,62 +452,6 @@ export function notificationSummary(finds, storeName = {}, opts = {}) {
   };
 }
 
-function parseTime(t) {
-  const m = String(t || "").match(/^(\d{1,2}):(\d{2})$/);
-  if (!m) return { h: 7, min: 0 };
-  return { h: Math.min(23, Number(m[1])), min: Math.min(59, Number(m[2])) };
-}
-
-export function nextDaily(time, now = new Date()) {
-  const { h, min } = parseTime(time);
-  const d = new Date(now);
-  d.setHours(h, min, 0, 0);
-  if (d <= now) d.setDate(d.getDate() + 1);
-  return d;
-}
-
-export function nextWeekly(day, time, now = new Date()) {
-  const { h, min } = parseTime(time);
-  const d = new Date(now);
-  d.setHours(h, min, 0, 0);
-  let add = (day - d.getDay() + 7) % 7;
-  if (add === 0 && d <= now) add = 7;
-  d.setDate(d.getDate() + add);
-  return d;
-}
-
-export function nextWatch(settings, now = new Date()) {
-  const start = parseTime(settings.watchStart), end = parseTime(settings.watchEnd);
-  const every = Math.min(12, Math.max(1, Math.round(Number(settings.watchEveryHours) || 3)));
-  const startMin = start.h * 60 + start.min, endMin = end.h * 60 + end.min;
-  // Window length in minutes. End before start means the window crosses
-  // midnight (for example 21:00 to 03:00). Equal start and end is one slot.
-  const span = endMin >= startMin ? endMin - startMin : endMin + 1440 - startMin;
-  const slots = [];
-  for (let dayOffset = -1; dayOffset <= 1; dayOffset++) {
-    for (let off = 0; off <= span; off += every * 60) {
-      const d = new Date(now);
-      d.setDate(d.getDate() + dayOffset);
-      d.setHours(0, startMin + off, 0, 0);
-      slots.push(d);
-    }
-  }
-  slots.sort((a, b) => a - b);
-  return slots.find(d => d > now) || nextDaily(settings.watchStart, now);
-}
-
-export function schedulePlan(settings, now = new Date()) {
-  const plan = [];
-  // Sweeps run a few minutes off the watch slots so they queue less often.
-  const spaced = (hours, shift) => new Date(nextWatch({ ...settings, watchEveryHours: hours }, new Date(now.getTime() - shift * 60000)).getTime() + shift * 60000);
-  if (settings.clearanceEnabled) plan.push({ alarm: "clearance", type: "clearance", when: spaced(settings.clearanceEveryHours, 20) });
-  if (settings.lowesEnabled) plan.push({ alarm: "lowes", type: "lowes", when: spaced(settings.lowesEveryHours, 40) });
-  if (settings.deepSunEnabled) plan.push({ alarm: "deep-sun", type: "deep", when: nextWeekly(0, settings.deepSunTime, now) });
-  if (settings.deepMonEnabled) plan.push({ alarm: "deep-mon", type: "deep", when: nextWeekly(1, settings.deepMonTime, now) });
-  if (settings.morningEnabled) plan.push({ alarm: "morning", type: "morning", when: nextDaily(settings.morningTime, now) });
-  if (settings.watchEnabled) plan.push({ alarm: "watch", type: "watch", when: nextWatch(settings, now) });
-  return plan;
-}
 
 export function cleanSiteUrl(value) {
   try {
@@ -535,7 +470,6 @@ export function resumeAt(ck) {
   return Number.isFinite(at) ? at + hours * 3600000 : null;
 }
 
-const TIME_RE = /^([01]?\d|2[0-3]):[0-5]\d$/;
 function clampInt(v, lo, hi, fallback) {
   const n = Math.round(Number(v));
   return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : fallback;
@@ -545,11 +479,9 @@ function clampInt(v, lo, hi, fallback) {
 // back to defaults, caps and speed are clamped, unknown stores drop out.
 export function sanitizeSettings(raw, validStoreIds = null) {
   const s = { ...DEFAULT_SETTINGS, ...(raw || {}) };
-  for (const key of ["deepSunTime", "deepMonTime", "morningTime", "watchStart", "watchEnd"]) {
-    if (!TIME_RE.test(String(s[key] || ""))) s[key] = DEFAULT_SETTINGS[key];
-  }
+  s.schedule = cleanSchedule(s.schedule && raw && raw.schedule);
+  s.autoScans = s.autoScans !== false;
   s.concurrency = clampInt(s.concurrency, 1, 6, DEFAULT_SETTINGS.concurrency);
-  s.watchEveryHours = clampInt(s.watchEveryHours, 1, 12, 3);
   s.watchCap = clampInt(s.watchCap, 50, 3000, 800);
   for (const key of ["deepLookupCap", "morningLookupCap", "watchLookupCap"]) {
     s[key] = clampInt(s[key], 0, 5000, DEFAULT_SETTINGS[key]);
@@ -562,21 +494,22 @@ export function sanitizeSettings(raw, validStoreIds = null) {
   s.topics=String(s.topics||"").slice(0,800);
   // Prices load without an account, so a signed-out tab no longer has to stop a scan.
   if (raw && !(raw.settingsVersion >= 7)) s.requireSignIn = false;
-  s.settingsVersion = 7;
-  s.clearanceEveryHours = clampInt(s.clearanceEveryHours, 2, 12, 4);
-  s.lowesEveryHours = clampInt(s.lowesEveryHours, 3, 12, 6);
+  s.settingsVersion = 8;
   s.lowesPages = clampInt(s.lowesPages, 1, 120, 30);
   s.lowesChecks = clampInt(s.lowesChecks, 0, 100, 25);
+  s.lowesDeepPages = clampInt(s.lowesDeepPages, 10, 300, 80);
+  s.lowesDeepChecks = clampInt(s.lowesDeepChecks, 0, 200, 60);
   s.lowesStores = [...new Set(String(s.lowesStores || "").match(/\b\d{1,4}\b/g) || [])].filter(x => Number(x) > 0).map(x => x.padStart(4, "0")).slice(0, 12).join(", ");
   s.siteUrl = cleanSiteUrl(s.siteUrl);
   s.discovery=!!s.discovery; s.remoteScans=!!s.remoteScans;
   if (s.morningScope !== "hot") s.morningScope = "full";
-  for (const key of ["notifications", "autoDownload", "macSync", "deepSunEnabled", "deepMonEnabled",
-    "morningEnabled", "watchEnabled", "deepAisleUnmapped", "morningAisleUnmapped",
-    "watchAisleUnmapped", "requireSignIn", "clearanceEnabled", "clearanceInDeep", "lowesEnabled", "autoResume"]) s[key] = !!s[key];
+  for (const key of ["notifications", "autoDownload", "macSync",
+    "deepAisleUnmapped", "morningAisleUnmapped",
+    "watchAisleUnmapped", "requireSignIn", "clearanceInDeep", "autoResume"]) s[key] = !!s[key];
   const stores = Array.isArray(s.enabledStores) ? s.enabledStores.map(String) : [];
   s.enabledStores = [...new Set(validStoreIds ? stores.filter(id => validStoreIds.includes(id)) : stores)];
-  delete s.radiusPreset;
+  for (const key of ["radiusPreset", "deepSunEnabled", "deepSunTime", "deepMonEnabled", "deepMonTime", "morningEnabled", "morningTime", "watchEnabled", "watchStart", "watchEnd",
+    "watchEveryHours", "clearanceEnabled", "clearanceEveryHours", "lowesEnabled", "lowesEveryHours"]) delete s[key]; // Replaced by the schedule.
   return s;
 }
 
@@ -595,18 +528,7 @@ export function staleBaselineDays(lastFinishedAt, now = Date.now(), thresholdDay
   return days >= thresholdDays ? days : null;
 }
 
-const ALARM_TYPE = { "deep-sun": "deep", "deep-mon": "deep", morning: "morning", watch: "watch", clearance: "clearance", lowes: "lowes" };
-const TYPE_PRIORITY = { deep: 0, morning: 1, clearance: 2, lowes: 3, discovery: 4, watch: 5 };
-
-// Alarms that came due while Chrome was closed. Deep wins over morning
-// wins over watch, so one catch-up run covers the missed window.
-export function overdueAlarm(alarms, now = Date.now()) {
-  const due = (alarms || [])
-    .filter(a => ALARM_TYPE[a.name] && a.scheduledTime <= now)
-    .map(a => ({ name: a.name, type: ALARM_TYPE[a.name], when: a.scheduledTime }))
-    .sort((a, b) => TYPE_PRIORITY[a.type] - TYPE_PRIORITY[b.type] || a.when - b.when);
-  return due[0] || null;
-}
+const TYPE_PRIORITY = { deep: 0, morning: 1, clearance: 2, lowes: 3, discovery: 4, watch: 5, "lowes-deep": 6 };
 
 // One queued run per type. A scan that comes due during another scan is
 // queued, never dropped, and deep runs before morning before watch.

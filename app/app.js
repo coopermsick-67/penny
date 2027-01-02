@@ -3,6 +3,7 @@ import { STARTER, parsePennyText, mergeLists } from "./lists.js";
 import { RETAILER, cleanExport, mergeRows, keyOf, pct, money, linkOf, ago, isSignal, compare, packRows, unpackRows, readNumber, miles } from "./model.js";
 
 const desktop = window.pennyscopeApp || null;
+const plans = desktop ? await import("/scanner/schedule.js") : null;
 const $ = (s, el = document) => el.querySelector(s);
 const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const KEY = "pennyscope.v1", INBOX = "pennyscope.inbox";
@@ -45,6 +46,7 @@ async function nearby(zip, radius) {
 }
 
 /* ---------- pieces ---------- */
+const SCANS = { deep: "Home Depot deep scan", morning: "all Home Depot SKUs", clearance: "Home Depot clearance", lowes: "Lowe's", "lowes-deep": "deep Lowe's scan", discovery: "new SKU search", watch: "watchlist" };
 const WORD = { cent: "Penny price listed", penny: "On shelf, no price", price_gone: "Price disappeared", dollar: "Under $2, was $50+" };
 function tag(x) {
   const main = x.stage === "price_gone" || x.stage === "penny" || x.now == null ? "1¢?" : money(x.now);
@@ -66,6 +68,50 @@ function filtered() {
   return db.rows.filter(x => (!ui.retailer || x.r === ui.retailer) && (!ui.store || x.store === ui.store) && (ui.signal ? isSignal(x) : isSignal(x) || x.stage === "dollar" || pct(x) >= ui.min) &&
     (!ui.shelf || x.stock > 0) && (!q || x.name.toLowerCase().includes(q) || x.sku.includes(q.replaceAll("-", "")))).sort(compare(ui.sort));
 }
+
+/* ---------- automatic scans ---------- */
+const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+function scheduleHtml(s, c) {
+  const next = e => { const a = (s.alarms || []).find(x => x.name === plans.ALARM + e.id); return a && e.on && c.autoScans ? new Date(a.when).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" }) : ""; };
+  return `<section class="schedule"><div class="head"><h2>Automatic scans</h2><label><input type="checkbox" id="autoScans"${c.autoScans ? " checked" : ""}> Run automatic scans</label></div>
+    <ul class="plans${c.autoScans ? "" : " off"}">${c.schedule.map(e => { const d = plans.describe(e); return `<li${e.on ? "" : ' class="off"'}>
+      <input type="checkbox" data-on="${esc(e.id)}" aria-label="${esc(plans.SCAN_TYPES[e.what])} on"${e.on ? " checked" : ""}>
+      <div><h3>${esc(plans.SCAN_TYPES[e.what])}</h3><p class="facts">${esc(d.days[0].toUpperCase() + d.days.slice(1) + (e.mode === "every" ? ", every " + (e.every === 1 ? "hour" : e.every + " hours") : "") + ": " + d.times)}</p></div>
+      <p class="when">${next(e) ? "Next " + esc(next(e)) : "Off"}</p><button class="button quiet" data-edit="${esc(e.id)}">Change</button></li>`; }).join("") || `<li class="empty">No automatic scans. Add one below.</li>`}</ul>
+    <div class="row"><button class="button" data-edit="">Add a scan</button><button class="button quiet" data-act="resetplan">Use the standard schedule</button></div>
+    <p class="hint">One scan runs at a time. Scans that are due together run back to back, Home Depot first.</p></section>`;
+}
+let draft = null;
+function editPlan(id) {
+  const found = ui.settings.schedule.find(e => e.id === id);
+  draft = found ? { ...found, days: [...found.days], times: [...found.times], isNew: false } : { id: "scan-" + Date.now().toString(36), on: true, what: "both", days: [0, 1, 2, 3, 4, 5, 6], mode: "every", every: 6, start: "06:00", end: "", times: ["07:00"], isNew: true };
+  if (!draft.times.length) draft.times = ["07:00"];
+  drawPlan();
+}
+function drawPlan() {
+  const e = draft;
+  dialog(`<h2>${e.isNew ? "Add a scan" : "Change scan"}</h2><form id="planForm">
+    <label class="wide">What to scan <select id="e-what">${Object.entries(plans.SCAN_TYPES).map(([k, l]) => option(k, l, e.what)).join("")}</select></label>
+    <fieldset><legend>Days</legend><div class="days">${DAYS.map((d, i) => `<label><input type="checkbox" data-day="${i}" aria-label="${d}"${e.days.includes(i) ? " checked" : ""}><span>${d.slice(0, 3)}</span></label>`).join("")}</div></fieldset>
+    <fieldset><legend>Times</legend>
+      <label><input type="radio" name="mode" value="every"${e.mode === "every" ? " checked" : ""}> Every few hours</label> <label><input type="radio" name="mode" value="at"${e.mode === "at" ? " checked" : ""}> At exact times</label>
+      ${e.mode === "every" ? `<div class="times"><label>Every <input type="number" id="e-every" min="1" max="24" step="1" value="${e.every}"> hours</label><label>counting from <input type="time" id="e-start" value="${e.start}"></label>
+        <label><input type="checkbox" id="e-window"${e.end ? " checked" : ""}> Stop for the day at</label>${e.end ? `<input type="time" id="e-end" aria-label="Last scan time" value="${e.end}">` : ""}</div>`
+      : `<div class="times">${e.times.map((t, i) => `<span><input type="time" data-time="${i}" aria-label="Time ${i + 1}" value="${t}">${e.times.length > 1 ? `<button type="button" data-untime="${i}" aria-label="Remove time ${i + 1}">Remove</button>` : ""}</span>`).join("")}
+        ${e.times.length < 24 ? `<button type="button" class="button quiet" data-act="addtime">Add a time</button>` : ""}</div>`}</fieldset>
+    <p id="e-preview" role="status"></p>
+    <div class="row"><button class="button">Save</button>${e.isNew ? "" : `<button type="button" class="button quiet" data-act="removeplan">Delete this scan</button>`}</div></form>`);
+  previewPlan();
+}
+function previewPlan() {
+  const clean = plans.cleanEntry(draft, draft.id), box = $("#e-preview");
+  box.className = clean ? "" : "warn";
+  if (!clean) { box.textContent = draft.days.length ? "Set at least one time." : "Pick at least one day."; return null; }
+  const d = plans.describe(clean);
+  box.innerHTML = `Runs ${esc(d.days)}: <b>${esc(d.times)}</b>.${d.count > 8 ? " Scanning this often makes it more likely that a store blocks you." : ""}`;
+  return clean;
+}
+async function savePlans(schedule) { await saveSettings({ schedule }); if ($("#dialog").open) $("#dialog").close(); await refresh(true); draw(); }
 
 /* ---------- views ---------- */
 const views = {
@@ -164,21 +210,21 @@ const views = {
   scan() {
     const s = ui.status, c = ui.settings;
     if (!s || !c) return `<h1>Scanner</h1><p class="lead">Starting the scanner.</p>`;
-    const next = name => { const a = (s.alarms || []).find(x => x.name === name); return a ? new Date(a.when).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" }) : "off"; };
     const stopped = s.progress.state === "blocked", waiting = s.checkpoint && s.checkpoint.status !== "finished" && !s.running;
     return `<div class="scanner ${s.running ? "live" : stopped ? "stopped" : ""}"><p class="state">${s.paused ? "Paused" : s.running ? "Scanning" : stopped ? "Stopped" : "Ready"}</p>
       <p class="progress">${esc(s.progress.text)}</p>
-      <div class="row">${s.running ? `<button class="button" data-act="${s.paused ? "unpause" : "pause"}">${s.paused ? "Resume" : "Pause"}</button>` : waiting ? `<button class="button" data-act="resume">Continue Home Depot scan</button><button class="button quiet" data-act="clearCheckpoint">Discard it</button><button class="button quiet" data-run="lowes">Lowe's only</button>` : `<button class="button" data-act="scanall">Scan both now</button>
-        <button class="button quiet" data-run="clearance">Home Depot only</button><button class="button quiet" data-run="lowes">Lowe's only</button><button class="button quiet" data-run="deep">Deep scan</button>`}</div>
-      ${s.queue && s.queue.length ? `<p class="facts">Next in line: ${esc(s.queue.join(", "))}</p>` : ""}</div>
+      <div class="row">${s.running ? `<button class="button" data-act="${s.paused ? "unpause" : "pause"}">${s.paused ? "Resume" : "Pause"}</button>` : waiting ? `<button class="button" data-act="resume">Continue Home Depot scan</button><button class="button quiet" data-act="clearCheckpoint">Discard it</button><button class="button quiet" data-run="lowes">Lowe's only</button><button class="button quiet" data-run="lowes-deep">Deep Lowe's scan</button>` : `<button class="button" data-act="scanall">Scan both now</button>
+        <button class="button quiet" data-run="clearance">Home Depot only</button><button class="button quiet" data-run="lowes">Lowe's only</button><button class="button" data-run="deep-both">Deep scan both</button>${s.lowesPlan ? `<button class="button quiet" data-run="lowes-deep">Continue deep Lowe's scan</button>` : ""}`}</div>
+      ${s.running ? "" : `<p class="hint">Scan both now takes the clearance lists. Deep scan both also checks your whole Home Depot SKU list and every Lowe's store in your area, so give it a few hours.</p>`}
+      ${s.queue && s.queue.length ? `<p class="facts">Next in line: ${esc(s.queue.map(t => SCANS[t] || t).join(", "))}</p>` : ""}</div>
+      ${scheduleHtml(s, c)}
       <div class="columns"><section><h2>Your area</h2><form id="areaForm" class="checkbox"><input id="azip" inputmode="numeric" maxlength="5" pattern="[0-9]{5}" aria-label="ZIP code" value="${esc(c.zip)}" required>
         <select id="aradius" aria-label="Distance">${[5, 10, 15, 25, 35, 50, 75, 100].map(n => option(n, n + " miles", c.radius)).join("")}</select><button class="button">Save</button></form><div id="area"></div></section>
-      <section><h2>Runs by itself</h2><dl class="times"><dt>Home Depot clearance, every ${c.clearanceEveryHours} h</dt><dd>${next("clearance")}</dd><dt>Lowe's, every ${c.lowesEveryHours} h</dt><dd>${next("lowes")}</dd><dt>Morning scan</dt><dd>${next("morning")}</dd><dt>Deep scan</dt><dd>${next("deep-sun")}</dd></dl>
-        <label><input type="checkbox" id="auto"${ui.auto ? " checked" : ""}> Start with this computer</label>
-        <p class="hint">Closing the window keeps scans going in the tray. The computer has to be awake.</p></section>
+      <section><h2>This computer</h2><label><input type="checkbox" id="auto"${ui.auto ? " checked" : ""}> Start with this computer</label>
+        <p class="hint">Closing the window keeps scans going in the tray. The computer has to be awake. A scan missed while it slept runs when it wakes.</p></section>
       <section><h2>Retailer windows</h2><p>The scanner reads normal store pages in the background. Open one to pick your Lowe's store, sign in, or see why a scan stopped.</p>
         <div class="row"><button class="button quiet" data-shop="homedepot">Home Depot</button><button class="button quiet" data-shop="lowes">Lowe's</button></div></section>
-      <section><h2>More</h2><p>Every schedule, speed and store setting, run history and CSV export.</p><p><a class="button quiet" href="/scanner/dashboard.html">Advanced scanner</a></p></section></div>`;
+      <section><h2>More</h2><p>Speed, page limits and single stores, run history and CSV export.</p><p><a class="button quiet" href="/scanner/dashboard.html">Advanced scanner</a></p></section></div>`;
   }
 };
 
@@ -197,7 +243,7 @@ const after = {
     if (!box) return;
     if (!found) { box.innerHTML = `<p class="warn">ZIP not found.</p>`; return; }
     const hd = found.stores.filter(s => s.r === "homedepot"), lw = new Set(ui.settings.lowesStores.match(/\d{4}/g) || []);
-    box.innerHTML = `<p>${esc(found.place)}. ${hd.length} Home Depot store${hd.length === 1 ? "" : "s"}. ${lw.size ? "Lowe's: " + esc([...lw].map(id => storeName("L" + id)).join(", ")) + ", one per scan in turn." : "Lowe's uses the store picked in its window."}</p>`;
+    box.innerHTML = `<p>${esc(found.place)}. ${hd.length} Home Depot store${hd.length === 1 ? "" : "s"}. ${lw.size ? "Lowe's: " + esc([...lw].map(id => storeName("L" + id)).join(", ")) + ". " + (lw.size > 1 ? "Regular scans take one in turn. Deep scans cover all " + lw.size + "." : "Every Lowe's scan reads this store.") : "Lowe's uses the store picked in its window."}</p>`;
   }
 };
 
@@ -281,7 +327,7 @@ async function refresh(force) {
     const out = await desktop.sendMessage({ action: "siteExport" }).catch(() => null);
     if (out && out.ok) { take(cleanExport(out.data)); if (view() !== "scan" && !(document.activeElement && /INPUT|SELECT/.test(document.activeElement.tagName))) draw(); }
   }
-  const text = JSON.stringify([s.progress.text, s.running, s.paused, s.queue, done, s.alarms, s.checkpoint && s.checkpoint.status]);
+  const text = JSON.stringify([s.progress.text, s.running, s.paused, s.queue, done, s.alarms, s.checkpoint && s.checkpoint.status, !!s.lowesPlan]);
   $("#strip").hidden = !s.running; $("#strip").textContent = s.running ? s.progress.text : "";
   if (view() === "scan" && text !== lastText && !$("#areaForm")?.contains(document.activeElement)) draw();
   lastText = text;
@@ -289,7 +335,9 @@ async function refresh(force) {
 refresh.at = 0;
 async function saveSettings(change) {
   core = core || await import("/scanner/core.js");
-  ui.settings = core.sanitizeSettings({ ...ui.settings, ...change });
+  // Start from what is stored now. The settings page may have changed it since.
+  const stored = (await desktop.storage.get("pennytool_v6_settings")).pennytool_v6_settings;
+  ui.settings = core.sanitizeSettings({ ...(stored || ui.settings), ...change });
   await desktop.storage.set({ pennytool_v6_settings: ui.settings });
   await desktop.sendMessage({ action: "settingsChanged" });
 }
@@ -320,6 +368,9 @@ const acts = {
     dialog(`<h2>Add a penny list</h2><form id="pasteForm"><label>These are from <select id="p-r">${option("homedepot", "Home Depot, SKU numbers", "homedepot")}${option("lowes", "Lowe's, item numbers", "")}</select></label>
       <textarea id="p-t" rows="8" aria-label="List text" placeholder="SKU 1010-206-761 Moen faucet 12/30/2026"></textarea><button class="button">Add items</button><p id="p-out" role="status" class="hint">Paste text from a group, newsletter or web page. Numbers, names and dates are picked out.${desktop ? " The next scans check them first." : ""}</p></form>`);
   },
+  addtime() { draft.times.push("12:00"); drawPlan(); },
+  removeplan: () => savePlans(ui.settings.schedule.filter(e => e.id !== draft.id)),
+  async resetplan() { await savePlans(plans.DEFAULT_SCHEDULE); toast("Standard schedule restored."); },
   async scanall() { await desktop.sendMessage({ action: "runNow", type: "clearance" }); await desktop.sendMessage({ action: "runNow", type: "lowes" }); setTimeout(refresh, 400); }
 };
 document.addEventListener("click", async e => {
@@ -328,6 +379,8 @@ document.addEventListener("click", async e => {
   if (d.act && acts[d.act]) return acts[d.act]();
   if (d.act && desktop) { const out = await desktop.sendMessage({ action: d.act }); if (out && !out.ok) toast(out.reason); return refresh(); }
   if (d.run) { const out = await desktop.sendMessage({ action: "runNow", type: d.run }); if (out && !out.ok) toast("An unfinished scan is waiting. Continue or discard it first."); return setTimeout(refresh, 400); }
+  if (d.edit != null) return editPlan(d.edit);
+  if (d.untime) { draft.times.splice(+d.untime, 1); return drawPlan(); }
   if (d.shop) return desktop.call("showRetailer", d.shop);
   if (d.copy) { try { await navigator.clipboard.writeText(d.copy); toast("Link copied."); el.textContent = "Copied"; } catch { toast("Copying was blocked by the browser."); } return; }
   if (d.trip) { if (db.trip[d.trip]) delete db.trip[d.trip]; else db.trip[d.trip] = db.rows.find(x => keyOf(x) === d.trip); save(); return draw(); }
@@ -340,6 +393,19 @@ document.addEventListener("click", async e => {
 document.addEventListener("input", e => {
   const t = e.target, map = { "f-q": ["q", t.value], "f-retailer": ["retailer", t.value], "f-store": ["store", t.value], "f-min": ["min", +t.value], "f-sort": ["sort", t.value], "f-signal": ["signal", t.checked], "f-shelf": ["shelf", t.checked] }[t.id];
   if (map) { ui[map[0]] = map[1]; ui.shown = 60; draw(true); }
+  if (t.id === "autoScans") saveSettings({ autoScans: t.checked }).then(() => refresh(true)).then(() => draw());
+  if (t.dataset.on) savePlans(ui.settings.schedule.map(e => e.id === t.dataset.on ? { ...e, on: t.checked } : e));
+  if (draft && t.closest("#planForm")) {
+    if (t.id === "e-what") draft.what = t.value;
+    if (t.dataset.day) draft.days = [...document.querySelectorAll("[data-day]:checked")].map(x => +x.dataset.day);
+    if (t.id === "e-every") draft.every = +t.value;
+    if (t.id === "e-start") draft.start = t.value || "00:00";
+    if (t.id === "e-end") draft.end = t.value;
+    if (t.dataset.time) draft.times[+t.dataset.time] = t.value;
+    if (t.name === "mode") { draft.mode = t.value; return drawPlan(); }
+    if (t.id === "e-window") { draft.end = t.checked ? "21:00" : ""; return drawPlan(); }
+    previewPlan();
+  }
   if (t.id === "auto") desktop.call("setAutoStart", t.checked).then(on => { ui.auto = on; t.checked = on; });
 });
 document.addEventListener("submit", async e => {
@@ -350,8 +416,14 @@ document.addEventListener("submit", async e => {
   if (id === "areaForm") {
     const zip = $("#azip").value, radius = +$("#aradius").value, found = await nearby(zip, radius);
     if (!found) return toast("ZIP " + zip + " was not found.");
-    await saveSettings({ areaMode: "zip", zip, radius, lowesStores: found.stores.filter(s => s.r === "lowes").slice(0, 3).map(s => s.id.slice(1)).join(", ") });
+    await saveSettings({ areaMode: "zip", zip, radius, lowesStores: found.stores.filter(s => s.r === "lowes").slice(0, 8).map(s => s.id.slice(1)).join(", ") });
     db.zip = zip; db.radius = [10, 25, 50, 100].find(n => n >= radius); save(); document.activeElement.blur(); draw(); toast("Area saved.");
+  }
+  if (id === "planForm") {
+    const clean = previewPlan(); if (!clean) return;
+    const list = ui.settings.schedule;
+    if (draft.isNew && list.length >= plans.MAX_ENTRIES) return toast("You can have up to " + plans.MAX_ENTRIES + " automatic scans.");
+    await savePlans(draft.isNew ? [...list, clean] : list.map(e => e.id === clean.id ? clean : e)); toast("Schedule saved.");
   }
   if (id === "siteForm") {
     core = core || await import("/scanner/core.js");
