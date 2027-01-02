@@ -104,16 +104,33 @@ function createPhone({ file, folder, config, version, safe, fetch, pace = { poll
       await sleep(pace.poll);
       d = await call(auth, "GET", "/v13/deployments/" + d.id, { team });
     }
-    // Trust only what a phone would see.
+    // After a rollback Vercel holds new versions back until they are promoted.
+    if (d.readySubstate === "STAGED") await call(auth, "POST", "/v10/projects/" + state.project + "/promote/" + d.id, { team });
+    // Trust only what a phone would see. A temporary address keeps showing the
+    // version it was made for, so during setup also try the addresses Vercel
+    // gave this version. After setup the address stays, because phones use it.
     phase = "Checking";
-    for (let i = 0; i < 12; i++) {
-      const p = await page(state.site + (payload ? "deals.json" : "") + "?t=" + Date.now());
-      if (protectedPage(p)) throw Error(PROTECTED);
-      if (!payload) return;
-      try { if (JSON.parse(p.text).at === payload.at) return; } catch { /* not switched over yet */ }
+    let hosts = [new URL(state.site).host], locked = 0;
+    for (let i = 0; i < 20; i++) {
+      if (payload && !state.at) hosts = [...new Set([hosts[0], ...await addresses(auth, d.id)])];
+      locked = 0;
+      for (const host of hosts) {
+        let p; try { p = await page("https://" + host + "/deals.json?t=" + Date.now()); } catch (e) { if (hosts.length === 1) throw e; continue; }
+        if (protectedPage(p)) { locked++; continue; }
+        if (!payload) { if (p.status === 404) return; continue; }
+        try { if (JSON.parse(p.text).at === payload.at) { state.site = "https://" + host + "/"; return; } } catch { /* not switched over yet */ }
+      }
+      if (locked === hosts.length) throw Error(PROTECTED);
       await sleep(pace.poll);
     }
-    throw Error("The page was sent, but your site still shows the older one.");
+    throw Error("The page was sent, but the new deals do not show at " + hosts.slice(0, 4).join(", ") + "." + (locked ? " " + PROTECTED : ""));
+  }
+  // Where Vercel shows this version, lasting project addresses first.
+  async function addresses(auth, id) {
+    const ask = async route => { try { return await call(auth, "GET", route, { team: state.team }); } catch (e) { if (e.fatal) throw e; return {}; } };
+    const own = ((await ask("/v9/projects/" + state.project + "/domains?production=true")).domains || []).filter(x => x.verified !== false && !x.redirect).map(x => x.name);
+    const given = [...((await ask("/v13/deployments/" + id)).alias || [])].sort((a, b) => a.length - b.length);
+    return [...own, ...given].filter(x => /^[a-z0-9.-]+$/i.test(x) && !x.startsWith("*")).slice(0, 8);
   }
 
   // One update at a time. A newer scan replaces one that is still waiting.

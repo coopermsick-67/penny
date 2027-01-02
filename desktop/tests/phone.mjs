@@ -55,4 +55,18 @@ v.down = false; await wait(async () => (await online(key)).rows[0].sku === "4444
 const good = v.key; v.key = "vcp_replaced_0123456789abcdefgh"; assert.match((await phone.update(load("2027-01-02T15:00:00.000Z", deal("555555")))).reason, /did not accept/);
 assert.equal(phone.status().waiting, false); v.key = good;
 assert.equal((await phone.disconnect()).removed, true); assert.equal(v.sites[host].files["deals.json"], undefined); assert(v.sites[host].files["index.html"]); assert.equal(existsSync(file), false);
+
+// The temporary address never shows a new version: setup moves to the lasting one.
+for (const nodomains of [false, true]) {
+  v.nodomains = nodomains;
+  const moved = await phone.connect({ site: "https://first-try.tmp.now/", key: v.key, payload: one }), to = new URL(moved.link);
+  assert.equal(to.host, host); assert.equal((await online(to.searchParams.get("k"))).rows[0].sku, "873577"); assert.equal(v.sites["first-try.tmp.now"].files["deals.json"], undefined);
+  assert.equal((await phone.disconnect()).removed, true);
+}
+// Versions held back after a rollback are promoted.
+v.staged = true; const held = await phone.connect({ site, key: v.key, payload: one }); assert.equal(v.held, null);
+assert.equal((await online(new URL(held.link).searchParams.get("k"))).rows[0].sku, "873577"); v.staged = false;
+// After setup the address in people's phones is never swapped, and a stuck page is reported by name.
+v.sites[host].pinned = true; assert.match((await phone.update(load("2027-01-02T16:00:00.000Z", deal("666666")))).reason, /do not show at pennies\.vercel\.app\./);
+assert.equal(phone.status().link, held.link); v.sites[host].pinned = false; await phone.disconnect();
 console.log("Phone page: setup checks, locked deals, updates, repair and turning off passed");
