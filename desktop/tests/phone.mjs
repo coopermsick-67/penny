@@ -67,6 +67,21 @@ for (const nodomains of [false, true]) {
 v.staged = true; const held = await phone.connect({ site, key: v.key, payload: one }); assert.equal(v.held, null);
 assert.equal((await online(new URL(held.link).searchParams.get("k"))).rows[0].sku, "873577"); v.staged = false;
 // After setup the address in people's phones is never swapped, and a stuck page is reported by name.
-v.sites[host].pinned = true; assert.match((await phone.update(load("2027-01-02T16:00:00.000Z", deal("666666")))).reason, /do not show at pennies\.vercel\.app\./);
-assert.equal(phone.status().link, held.link); v.sites[host].pinned = false; await phone.disconnect();
+v.sites[host].pinned = true; assert.equal((await phone.update(load("2027-01-02T15:30:00.000Z", deal("888888")))).ok, true, "a page that stays behind is pointed at the new version");
+v.noalias = true; assert.match((await phone.update(load("2027-01-02T16:00:00.000Z", deal("666666")))).reason, /do not show at pennies\.vercel\.app\./);
+assert.equal(phone.status().link, held.link); v.sites[host].pinned = v.noalias = false; await phone.disconnect();
+
+// A claimed site: a temporary address that stays old and a lasting one behind Vercel's login.
+// Setup adds one open address, points it at the new version if needed, and keeps using it.
+v.sites = { "first-try.tmp.now": v.sites["first-try.tmp.now"], "pennies-owner.vercel.app": { project: "prj_1", login: true, files: {} } };
+const claimed = { site: "https://first-try.tmp.now/", key: v.key, payload: one };
+v.noadd = true; await assert.rejects(phone.connect(claimed), /turn off Vercel Authentication/); v.noadd = false;
+for (const lag of [false, true]) {
+  v.lag = lag; for (const k of v.added.splice(0)) delete v.sites[k];
+  const open = new URL((await phone.connect(claimed)).link), read = async () => (await unlock(JSON.parse(v.sites[open.host].files["deals.json"]), open.searchParams.get("k"))).rows[0].sku;
+  assert.match(open.host, /^pennyscope-[0-9a-f]{8}\.vercel\.app$/); assert.equal(await read(), "873577"); assert.equal(v.added.length, 1);
+  assert.equal((await phone.update(load("2027-01-02T17:00:00.000Z", deal("777777")))).ok, true); assert.equal(await read(), "777777");
+  assert.equal(new URL(phone.status().link).host, open.host); assert.equal(v.added.length, 1);
+  v.sites[open.host].pinned = false; assert.equal((await phone.disconnect()).removed, true);
+}
 console.log("Phone page: setup checks, locked deals, updates, repair and turning off passed");

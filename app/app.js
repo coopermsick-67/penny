@@ -343,7 +343,7 @@ function phoneSetup(error = "", site = "") {
     <form id="phoneForm"><label class="wide">Your site's address <input id="ph-site" type="url" required placeholder="https://your-site.vercel.app" value="${esc(site || (ui.settings && ui.settings.siteUrl) || "")}"></label>
     <label class="wide">Vercel key <input id="ph-key" type="password" required autocomplete="off" spellcheck="false"></label>
     <p id="ph-out" role="status" class="${error ? "warn" : ""}">${esc(error)}</p><button class="button">Connect</button></form>
-    <p class="hint">This replaces the page at that address with the newest PennyScope page. Deals are locked so only your private link opens them. The key stays on this computer.</p>`);
+    <p class="hint">This replaces the page at that address with the newest PennyScope page. If Vercel asks visitors of that address to log in, PennyScope adds a free open vercel.app address to your project. Deals are locked so only your private link opens them. The key stays on this computer.</p>`);
 }
 function phoneHtml() {
   const p = ui.phone;

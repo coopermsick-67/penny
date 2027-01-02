@@ -43,11 +43,14 @@ function createPhone({ file, folder, config, version, safe, fetch, pace = { poll
   }
 
   async function page(url) {
-    let res;
-    try { res = await fetch(url, { cache: "no-store", credentials: "omit" }); } catch { throw Error("That web address did not open. Check it for typing mistakes."); }
-    return { ok: res.ok, status: res.status, url: res.url, text: await res.text() };
+    // The program's fetch does not say where a redirect ended, so ask for it to
+    // stop there first. Vercel's login wall is a redirect to its own login page.
+    let res, moved = false;
+    const get = redirect => fetch(url, { cache: "no-store", credentials: "omit", redirect });
+    try { res = await get("error").catch(e => { if (!/redirect/i.test(e.message)) throw e; moved = true; return get("follow"); }); } catch { throw Error("That web address did not open. Check it for typing mistakes."); }
+    return { ok: res.ok, status: res.status, moved, text: await res.text() };
   }
-  const protectedPage = p => p.status === 401 || p.status === 403 || /^https:\/\/vercel\.com\//.test(p.url || "");
+  const protectedPage = p => p.status === 401 || p.status === 403 || (p.moved && /<title>[^<]*Vercel[^<]*<\/title>/i.test(p.text));
   const PROTECTED = "Your site asks visitors to log in to Vercel. In the project's Settings, open Deployment Protection and turn off Vercel Authentication, then try again.";
 
   // Finds the project behind the address. Refuses anything that is not PennyScope.
@@ -110,9 +113,9 @@ function createPhone({ file, folder, config, version, safe, fetch, pace = { poll
     // version it was made for, so during setup also try the addresses Vercel
     // gave this version. After setup the address stays, because phones use it.
     phase = "Checking";
-    let hosts = [new URL(state.site).host], locked = 0;
+    let hosts = [new URL(state.site).host], locked = 0, added = "";
     for (let i = 0; i < 20; i++) {
-      if (payload && !state.at) hosts = [...new Set([hosts[0], ...await addresses(auth, d.id)])];
+      if (payload && !state.at) hosts = [...new Set([hosts[0], ...(added ? [added] : []), ...await addresses(auth, d.id)])];
       locked = 0;
       for (const host of hosts) {
         let p; try { p = await page("https://" + host + "/deals.json?t=" + Date.now()); } catch (e) { if (hosts.length === 1) throw e; continue; }
@@ -120,10 +123,24 @@ function createPhone({ file, folder, config, version, safe, fetch, pace = { poll
         if (!payload) { if (p.status === 404) return; continue; }
         try { if (JSON.parse(p.text).at === payload.at) { state.site = "https://" + host + "/"; return; } } catch { /* not switched over yet */ }
       }
+      // The wall covers every address Vercel makes up itself, but not one that
+      // was added to the project. Add a free one, once.
+      if (locked && payload && !state.at && !added && !hosts.some(h => h.startsWith("pennyscope-"))) {
+        added = await addAddress(auth);
+        if (added) { i = -1; continue; }
+      }
       if (locked === hosts.length) throw Error(PROTECTED);
+      // An address that does not follow by itself is pointed at this version.
+      const own = added || (state.at || hosts[0].startsWith("pennyscope-") ? hosts[0] : "");
+      if (i === 5 && own) try { await call(auth, "POST", "/v2/deployments/" + d.id + "/aliases", { team, json: { alias: own } }); } catch (e) { if (e.fatal) throw e; }
       await sleep(pace.poll);
     }
     throw Error("The page was sent, but the new deals do not show at " + hosts.slice(0, 4).join(", ") + "." + (locked ? " " + PROTECTED : ""));
+  }
+  async function addAddress(auth) {
+    const name = "pennyscope-" + crypto.randomBytes(4).toString("hex") + ".vercel.app";
+    try { await call(auth, "POST", "/v10/projects/" + state.project + "/domains", { team: state.team, json: { name } }); return name; }
+    catch (e) { if (e.fatal || !e.status) throw e; return ""; }
   }
   // Where Vercel shows this version, lasting project addresses first.
   async function addresses(auth, id) {
