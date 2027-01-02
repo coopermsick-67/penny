@@ -1,9 +1,12 @@
 import { STORES, STORE_NAME, CATALOG_SKUS } from "./catalog.js";
 import {
-  DEFAULT_SETTINGS, isFlagged, isFiftyPlusUnder2, stageOf, scoreRows,
+  DEFAULT_SETTINGS, isFiftyPlusUnder2, stageOf, scoreRows,
   locationLabel, compareAisleBay, registerEstimate, evidenceAge, rowsToCsv,
-  parseSkuText, mergeCatalog, num, sanitizeSettings, displayStock, staleBaselineDays
+  parseSkuText, mergeCatalog, num, sanitizeSettings, displayStock, staleBaselineDays, pctOff, STAGE_RANK, centText, storeLabel
 } from "./core.js";
+import { parsePennyText, mergeLists, pennyBoard, RETAILERS } from "./lists.js";
+import { cleanSource, searchUrl } from "./lowes.js";
+import { withinRadius } from "./discovery.js";
 import { dbGetAll, dbPut, dbDelete, metaGet, metaSet, feedbackMap } from "./db.js";
 
 const $ = id => document.getElementById(id);
@@ -11,7 +14,23 @@ const SETTINGS_KEY = "pennytool_v6_settings";
 const MAP_KEY = "pennytool_imported_map_v3";
 let view = "today";
 let stateRows = [], finds = [], runs = [], feedback = {}, settings = { ...DEFAULT_SETTINGS };
-let currentFiltered = [];
+let currentFiltered = [], lists = [], names = { ...STORE_NAME }, lowesStores = [];
+const nameOf = id => storeLabel(id, names);
+
+async function loadNames() {
+  for (const file of ["stores.json", "lowes-stores.json"]) {
+    const data = await fetch(chrome.runtime.getURL(file)).then(x => x.json()).catch(() => []);
+    for (const s of data) if (!names[s.id]) names[s.id] = s.name;
+    if (file.startsWith("lowes")) lowesStores = data;
+  }
+}
+async function showNearLowes() {
+  const zips = await fetch(chrome.runtime.getURL("zips.json")).then(x => x.json()).catch(() => ({}));
+  const point = zips[settings.zip];
+  const near = point ? withinRadius(lowesStores, point, settings.radius).slice(0, 8) : [];
+  $("lowesNear").textContent = "Leave empty to use the store already selected on lowes.com." +
+    (near.length ? " Near " + settings.zip + ": " + near.map(s => s.name.replace("Lowe's ", "") + " " + s.id.slice(1) + " (" + s.mi.toFixed(0) + " mi)").join(", ") + "." : "");
+}
 
 function esc(v) {
   return String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -29,9 +48,10 @@ async function loadData() {
   finds = await dbGetAll("finds");
   runs = await dbGetAll("runs");
   feedback = await feedbackMap();
+  lists = await metaGet("pennyLists", []);
   scoreRows(stateRows, feedback);
   const select=$("fStore");
-  for(const store of availableStores()) if(!Array.from(select.options).some(o=>o.value===store.id)) select.add(new Option(store.name+" #"+store.id,store.id));
+  for(const store of availableStores()) if(!Array.from(select.options).some(o=>o.value===store.id)) select.add(new Option(nameOf(store.id)+" #"+store.id.replace("L",""),store.id));
   const scoreByKey = {};
   for (const r of stateRows) scoreByKey[r.key] = r;
   for (const f of finds) {
@@ -45,7 +65,7 @@ async function refreshStatus() {
     const s = await chrome.runtime.sendMessage({ action: "getStatus" });
     if (!s || !s.ok) return;
     $("status").textContent = s.progress.text;
-    const next = (s.alarms || []).sort((a, b) => a.when.localeCompare(b.when))
+    const next = (s.alarms || []).filter(a => !["watchdog", "mac-requests"].includes(a.name)).sort((a, b) => a.when.localeCompare(b.when))
       .map(a => a.name + " " + new Date(a.when).toLocaleString()).join(" | ");
     const coverage = s.catalogCount ? Math.round(s.mappedCount / s.catalogCount * 100) : 0;
     $("meta").textContent =
@@ -84,7 +104,8 @@ function baseRows() {
     return finds.filter(f => f.runId === runId);
   }
   if (view === "review") return stateRows.filter(r => stageOf(r) === "review");
-  return stateRows.filter(r => isFlagged(r));
+  const min = Number($("fPct").value) || 50;
+  return stateRows.filter(r => r.status !== "AISLEBAY" && (["cent", "penny", "price_gone", "dollar"].includes(r.stage) || (r.stage !== "review" && (pctOff(r) ?? 0) >= min)));
 }
 
 function applyFilters(rows) {
@@ -93,11 +114,13 @@ function applyFilters(rows) {
   const faucet = $("fFaucet").checked;
   const light = $("fLight").checked;
   const freshOnly = $("fFresh").checked;
-  const store = $("fStore").value;
+  const store = $("fStore").value, retailer = $("fRetailer").value, shelf = $("fStock").checked;
   const q = $("fSearch").value.trim().toLowerCase();
   return rows.filter(r => {
     const stage = r.stage || stageOf(r);
-    if (pennyOnly && stage !== "penny" && stage !== "cent") return false;
+    if (pennyOnly && !["penny", "cent", "price_gone"].includes(stage)) return false;
+    if (retailer && (r.retailer || "homedepot") !== retailer) return false;
+    if (shelf && !(displayStock(r) > 0)) return false;
     if (fifty && !isFiftyPlusUnder2(r)) return false;
     if (faucet && r.category !== "faucet") return false;
     if (light && r.category !== "light") return false;
@@ -113,23 +136,25 @@ function applyFilters(rows) {
 
 function cardHtml(r) {
   const stage = r.stage || stageOf(r);
-  const badge = stage === "penny" || stage === "cent" ? '<span class="badge">' + (stage==="cent"?"$0.01 LISTED":"PENNY LEAD") + '</span>' :
-    '<span class="badge stage">' + esc(stage.replace("_", " ").toUpperCase()) + "</span>";
+  const badge = stage === "penny" || stage === "cent" ? '<span class="badge">' + (stage==="cent"?(centText(r)==="2 cents"?"$0.02 LISTED":"$0.01 LISTED"):"PENNY LEAD") + '</span>' :
+    '<span class="badge stage">' + esc(pctOff(r) > 0 ? pctOff(r) + "% OFF" : stage.replace("_", " ").toUpperCase()) + "</span>";
   const qty = displayStock(r);
   const stock = qty == null ? "Stock unknown" : "Stock " + qty + " reported";
-  const priceLine = stage === "penny" || stage === "price_gone" ?
-    "Retail " + money(r.price) + ", clearance price gone" :
-    "Retail " + money(r.price) + ", clearance " + money(r.clearance);
+  const pct = pctOff(r);
+  const priceLine = stage === "penny" ? "Regular " + money(r.price) + ", no clearance price shown" :
+    stage === "price_gone" ? "Regular " + money(r.price) + ", clearance price gone" + (num(r.lastClearance) != null ? " (was " + money(r.lastClearance) + ")" : "") :
+    "Regular " + money(r.price) + ", now " + money(r.clearance) + (r.unit ? " per " + r.unit : "") + (pct ? ", " + pct + "% off" : "");
+  const link = r.retailer === "lowes" ? (r.link || searchUrl(r.sku)) : r.itemId ? "https://www.homedepot.com/p/" + r.itemId : "https://www.homedepot.com/s/" + r.sku;
   const fb = r.feedback || "";
   const fbBtn = (type, label) =>
     '<button data-feedback="' + type + '" data-key="' + esc(r.key) + '" data-store="' + esc(r.store) +
     '" data-sku="' + esc(r.sku) + '" class="' + (fb === type ? "on" : "") + '">' + label + "</button>";
   return '<article class="card">' +
     '<div class="cardTop">' + badge + '<span class="score">' + (r.score ?? "") + "/100</span>" +
-    "<span>" + esc(STORE_NAME[r.store] || ("Store " + r.store)) + " #" + esc(r.store) + "</span>" +
+    "<span>" + esc(r.retailer === "lowes" ? nameOf(r.store) : "Home Depot " + nameOf(r.store)) + " #" + esc(String(r.store).replace("L", "")) + "</span>" +
     "<span>" + esc(locationLabel(r)) + "</span></div>" +
-    '<div class="name">' + esc(r.name || ("SKU " + r.sku)) + "</div>" +
-    '<div class="details">' + esc(priceLine) + " | SKU " + esc(r.sku) + " | " + esc(stock) + "<br>" +
+    '<div class="name">' + esc(r.name || ("SKU " + r.sku)) + ' <a href="' + esc(link) + '" target="_blank" rel="noreferrer">Open</a></div>' +
+    '<div class="details">' + esc(priceLine) + " | " + (r.retailer === "lowes" ? "Item " : "SKU ") + esc(r.sku) + " | " + esc(stock) + "<br>" +
     esc(registerEstimate(r, fb)) + " | " + esc(evidenceAge(r)) +
     (r.transitionReason ? "<br>New: " + esc(r.transitionReason) : "") +
     (r.baseline ? "<br>Baseline first sighting, not alerted." : "") +
@@ -144,7 +169,7 @@ function render() {
   $("runsView").hidden = view !== "runs";
   $("importView").hidden = view !== "import";
   $("settingsView").hidden = view !== "settings";
-  $("filters").style.display = ["today", "new", "review"].includes(view) ? "" : "none";
+  $("filters").style.display = ["today", "penny", "new", "review"].includes(view) ? "" : "none";
   if (view === "runs") {
     $("summary").textContent = runs.length + " runs recorded.";
     $("list").innerHTML = "";
@@ -157,20 +182,22 @@ function render() {
         (r.reason ? "<br>" + esc(r.reason) : "") + "</div>").join("") || "No runs yet.";
     return;
   }
+  if (view === "import") showSources();
   if (view === "import" || view === "settings") {
     $("summary").textContent = "";
     $("list").innerHTML = "";
     return;
   }
+  if (view === "penny") { renderPenny(); return; }
   const rows = applyFilters(baseRows());
   currentFiltered = rows;
-  const label = view === "today" ? "Latest flagged state" :
+  const label = view === "today" ? "Deals at your stores" :
     view === "new" ? "Last scan" : "Review, conflicts and invalid data";
   const staleRows = rows.filter(r => {
     const seen = Date.parse(r.observedAt || "");
     return !Number.isFinite(seen) || Date.now() - seen > 48 * 3600000;
   }).length;
-  $("summary").textContent = label + ": " + rows.length + " items. Grouped by store, aisle then bay order." +
+  $("summary").textContent = label + ": " + rows.length + " items, grouped by store." +
     (staleRows ? " " + staleRows + " rows are over 48 hours old." : "") +
     (rows.length > 900 ? " Cards are capped per store. Filter or export CSV for the full list." : "") +
     (view === "new" && !rows.length ? " Zero new on the last run. No alert was sent." : "");
@@ -181,8 +208,8 @@ function render() {
   for (const store of availableStores()) {
     const group = byStore[store.id];
     if (!group || !group.length) continue;
-    group.sort(compareAisleBay);
-    html += '<section class="storeGroup"><h2>' + esc(store.name) + " #" + store.id + " - " + group.length + " items</h2>";
+    group.sort($("fSort").value === "aisle" ? compareAisleBay : (a, b) => (STAGE_RANK[b.stage] || 0) - (STAGE_RANK[a.stage] || 0) || (pctOff(b) ?? 0) - (pctOff(a) ?? 0) || (num(b.price) || 0) - (num(a.price) || 0));
+    html += '<section class="storeGroup"><h2>' + esc(nameOf(store.id)) + " #" + store.id.replace("L","") + " - " + group.length + " items</h2>";
     let shownHere = 0;
     for (const r of group) {
       if (shown >= 900 || shownHere >= 150) break;
@@ -214,7 +241,39 @@ function render() {
 }
 
 function availableStores(){
-  return [...STORES,...[...new Set(stateRows.map(r=>r.store))].filter(id=>!STORE_NAME[id]).map(id=>({id,name:"Store"}))];
+  return [...STORES,...[...new Set(stateRows.map(r=>r.store))].filter(id=>!STORE_NAME[id]).map(id=>({id,name:nameOf(id)}))];
+}
+
+function renderPenny() {
+  const q = $("fSearch").value.trim().toLowerCase(), retailer = $("fRetailer").value, store = $("fStore").value;
+  const board = pennyBoard(lists, stateRows, stageOf).filter(e => (!retailer || e.retailer === retailer) &&
+    (!store || e.local.some(r => r.store === store)) && (!q || e.id.includes(q) || String(e.name || "").toLowerCase().includes(q)));
+  currentFiltered = board.flatMap(e => e.local);
+  const local = board.filter(e => e.best >= 4).length;
+  $("summary").textContent = board.length + " items. " + local + " show a penny signal at your stores. Reported means someone saw it somewhere, not that your store has it.";
+  const signal = { cent: "listed at a penny price", penny: "on the shelf with no clearance price", price_gone: "clearance price disappeared" };
+  $("list").innerHTML = board.slice(0, 400).map(e => '<article class="card"><div class="cardTop"><span class="badge' + (e.best >= 4 ? "" : " stage") + '">' +
+    (e.best >= 4 ? "SIGNAL AT YOUR STORE" : e.local.length ? "CHECKED" : "NOT CHECKED YET") + "</span><span>" + esc(RETAILERS[e.retailer]) + "</span>" +
+    (e.reported ? "<span>Reported " + esc(e.day || "without a date") + "</span>" : "<span>Found by your scans</span>") + "</div>" +
+    '<div class="name">' + esc(e.name || "Item " + e.id) + ' <a target="_blank" rel="noreferrer" href="' + esc(e.retailer === "lowes" ? searchUrl(e.id) : "https://www.homedepot.com/s/" + e.id) + '">Open</a></div>' +
+    '<div class="details">' + (e.retailer === "lowes" ? "Item " : "SKU ") + esc(e.id) + (/^https:/.test(e.source || "") ? ' | <a target="_blank" rel="noreferrer" href="' + esc(e.source) + '">Source</a>' : "") +
+    e.local.slice(0, 6).map(r => "<br>" + esc(nameOf(r.store)) + ": " + esc(signal[r.stage] || (num(r.clearance) != null ? money(r.clearance) : money(r.price) + " regular")) +
+      (displayStock(r) != null ? ", " + displayStock(r) + " on shelf" : "") + ", " + esc(locationLabel(r)) + ", " + esc(evidenceAge(r))).join("") + "</div>" +
+    (e.reported ? '<div class="feedback"><button data-drop="' + esc(e.key) + '">Remove from list</button></div>' : "") + "</article>").join("") ||
+    '<div class="card">No penny items yet. Add a list under Add items, or run a scan.</div>';
+  document.querySelectorAll("[data-drop]").forEach(b => { b.onclick = async () => {
+    lists = (await metaGet("pennyLists", [])).filter(e => e.key !== b.dataset.drop);
+    await metaSet("pennyLists", lists); render();
+  }; });
+}
+
+async function showSources() {
+  const saved = await metaGet("lowesSources", []);
+  $("lowesSources").innerHTML = saved.map((s, i) => '<li><a target="_blank" rel="noreferrer" href="' + esc(s.url) + '">' + esc(s.name) + '</a> <button data-source="' + i + '">Remove</button></li>').join("") ||
+    "<li>Using the built-in clearance searches only.</li>";
+  document.querySelectorAll("[data-source]").forEach(b => { b.onclick = async () => {
+    await metaSet("lowesSources", saved.filter((_, i) => i !== Number(b.dataset.source))); await showSources();
+  }; });
 }
 function listText(rows) {
   const byStore = {};
@@ -224,7 +283,7 @@ function listText(rows) {
     const group = byStore[store.id];
     if (!group || !group.length) continue;
     group.sort(compareAisleBay);
-    lines.push(store.name + " #" + store.id + " - " + group.length + " items");
+    lines.push(nameOf(store.id) + " #" + store.id.replace("L","") + " - " + group.length + " items");
     for (const r of group) {
       lines.push("- " + (r.score ?? "") + "/100 " + locationLabel(r) + " SKU " + r.sku + " " +
         (r.name || "") + " retail " + money(r.price) + " clearance " + money(r.clearance) +
@@ -268,10 +327,13 @@ async function saveSettings(ev) {
     else next[key] = field.value;
   }
   settings = sanitizeSettings(next, STORES.map(x => x.id));
+  // Must be asked from the click itself, before anything else is awaited.
+  const allowed = settings.siteUrl ? await chrome.permissions.request({ origins: [new URL(settings.siteUrl).protocol + "//" + new URL(settings.siteUrl).hostname + "/*"] }).catch(() => false) : true;
   await chrome.storage.local.set({ [SETTINGS_KEY]: settings });
   fillSettings();
   const res = await chrome.runtime.sendMessage({ action: "settingsChanged" });
-  $("settingsResult").textContent = "Saved. Next scans: " +
+  showNearLowes();
+  $("settingsResult").textContent = (allowed ? "" : "Site access was not allowed, so deals will not be sent there. ") + "Saved. Next scans: " +
     ((res && res.plan) || []).map(p => p.alarm + " " + new Date(p.when).toLocaleString()).join(" | ");
   await refreshStatus();
 }
@@ -312,7 +374,7 @@ function wire() {
       render();
     };
   });
-  for (const id of ["fPenny", "fFifty", "fFaucet", "fLight", "fFresh", "fStore", "fSearch"]) {
+  for (const id of ["fSort", "fRetailer", "fPct", "fStock", "fPenny", "fFifty", "fFaucet", "fLight", "fFresh", "fStore", "fSearch"]) {
     $(id).addEventListener("input", render);
     $(id).addEventListener("change", render);
   }
@@ -338,6 +400,27 @@ function wire() {
     await refreshStatus();
   };
   $("discoverNow").onclick=()=>runNow("discovery");
+  $("runClearance").onclick = () => runNow("clearance");
+  $("runLowes").onclick = () => runNow("lowes");
+  $("sendSiteBtn").onclick = async () => {
+    const out = await chrome.runtime.sendMessage({ action: "sendToSite" });
+    $("macSyncStatus").textContent = out.ok ? "Sent " + out.rows + " deals to your site." : out.reason;
+  };
+  $("listBtn").onclick = async () => {
+    const retailer = $("listRetailer").value;
+    const entries = parsePennyText($("listText").value, { retailer, source: "Pasted list" });
+    if (!entries.length) { $("listResult").textContent = "No item numbers found. " + (retailer === "lowes" ? "Lowe's numbers look like Item #515933." : "Home Depot SKUs have 6 or 10 digits."); return; }
+    const merged = mergeLists(await metaGet("pennyLists", []), entries);
+    await metaSet("pennyLists", merged.list); lists = merged.list;
+    $("listText").value = "";
+    $("listResult").textContent = merged.added + " items added, " + merged.updated + " updated. The next scan checks them first.";
+  };
+  $("lowesUrlBtn").onclick = async () => {
+    const source = cleanSource($("lowesUrl").value);
+    if (!source) { $("listResult").textContent = "Use a Lowe's search or category page address."; return; }
+    const saved = (await metaGet("lowesSources", [])).filter(s => s.url !== source.url);
+    await metaSet("lowesSources", [source, ...saved].slice(0, 30)); $("lowesUrl").value = ""; await showSources();
+  };
   $("runWatch").onclick = () => runNow("watch");
   $("runMorning").onclick = () => runNow("morning");
   $("runDeep").onclick = () => runNow("deep");
@@ -366,9 +449,11 @@ function wire() {
 }
 
 (async () => {
+  await loadNames();
   wire();
   await loadData();
   fillSettings();
+  showNearLowes();
   render();
   await refreshStatus();
   chrome.runtime.sendMessage({ action: "markSeen" }).then(refreshStatus).catch(() => {});
@@ -377,6 +462,6 @@ function wire() {
   }, 3000);
   setInterval(async () => {
     await loadData();
-    if (["today", "new", "review", "runs"].includes(view)) render();
+    if (["today", "penny", "new", "review", "runs"].includes(view)) render();
   }, 20000);
 })();

@@ -2,24 +2,23 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>PennyTool 6.3 · Discovery</title>
-<style>
-body { font-family: system-ui, sans-serif; width: 340px; padding: 12px; }
-h2 { margin: 0 0 8px; font-size: 18px; }
-#status { font-weight: 600; margin: 8px 0; }
-#meta { color: #444; font-size: 13px; margin: 8px 0; }
-button { display: block; width: 100%; padding: 9px; margin: 6px 0; border: 1px solid #999; border-radius: 8px; background: #fff; cursor: pointer; font-weight: 600; }
-</style>
+<title>PennyScope Scanner</title>
+<link rel="stylesheet" href="dashboard.css">
+<style>body { width: 340px; padding: 14px; } h1 { font-size: 18px; } button { display: block; width: 100%; margin: 6px 0; text-align: left; } hr { border: 0; border-top: 1px solid var(--line); margin: 12px 0; }</style>
 </head>
 <body>
-<h2>PennyTool 6.3 · Discovery</h2>
-<div id="status">Loading...</div>
-<div id="meta"></div>
-<button id="openDashboard">Open dashboard</button>
-<button id="discoverNow">Discover new SKUs</button>
-<button id="runWatch">Run watchlist now</button>
-<button id="runMorning">Run morning scan now</button>
-<button id="runDeep">Run deep scan now</button>
+<h1>PennyScope Scanner</h1>
+<div id="status" class="status">Loading...</div>
+<div id="meta" class="meta"></div>
+<button id="openDashboard" class="primary">Open deals</button>
+<button id="runClearance">Scan Home Depot clearance</button>
+<button id="runLowes">Scan Lowe's</button>
+<hr>
+<div class="meta">The page you have open</div>
+<button id="grabHd">Add its SKUs to my Home Depot penny list</button>
+<button id="grabLowes">Add its item numbers to my Lowe's list</button>
+<button id="pinLowes">Scan this Lowe's page every time</button>
+<div id="result" class="meta" role="status"></div>
 <script type="module" src="popup.js"></script>
 </body>
 </html>

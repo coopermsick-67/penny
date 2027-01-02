@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
-  "name": "PennyTool \u2022 MAC Discovery",
-  "version": "6.3.0",
+  "name": "PennyScope Scanner",
+  "version": "7.0.0",
   "minimum_chrome_version": "116",
-  "description": "Find new Home Depot SKUs, monitor price and clearance changes by ZIP, and send store evidence to your private MAC site.",
+  "description": "Scans Home Depot and Lowe's clearance on a schedule in your own browser, tracks penny and 2 cent items, and alerts you to new finds.",
   "permissions": [
     "alarms",
     "notifications",
@@ -11,10 +11,12 @@
     "unlimitedStorage",
     "tabs",
     "scripting",
-    "downloads"
+    "downloads",
+    "activeTab"
   ],
   "host_permissions": [
     "https://www.homedepot.com/*",
+    "https://www.lowes.com/*",
     "https://mac-penny-intelligence-v8.coopdogg67.chatgpt.site/*"
   ],
   "background": {
@@ -24,9 +26,26 @@
   "action": {
     "default_icon": "icon128.png",
     "default_popup": "popup.html",
-    "default_title": "PennyTool \u2022 MAC Discovery"
+    "default_title": "PennyScope Scanner"
   },
   "icons": {
     "128": "icon128.png"
-  }
+  },
+  "optional_host_permissions": [
+    "https://*/*",
+    "http://localhost/*",
+    "http://127.0.0.1/*"
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.homedepot.com/p/*",
+        "https://www.lowes.com/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
 }

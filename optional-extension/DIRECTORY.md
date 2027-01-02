@@ -58,3 +58,7 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+## Lowe's stores
+
+lowes-stores.json holds 1,768 US stores from the [All The Places](https://www.alltheplaces.xyz/) `lowes_us` run of December 26, 2026, released under [CC0](https://creativecommons.org/publicdomain/zero/1.0/). That run has no coordinates, so each store uses the reference point of its ZIP code from zips.json. Distances can be off by a few miles.

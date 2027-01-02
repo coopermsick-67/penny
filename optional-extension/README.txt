@@ -1,15 +1,39 @@
-PennyTool 6.3 • MAC Discovery
+PennyScope Scanner 7.0
 
-Back up your scanner exports. To update, close dashboard tabs, replace the files inside the existing unpacked extension folder and reload it at chrome://extensions. Keep the exact folder path to retain local history. For a new profile, turn on Developer mode, click Load unpacked and select the folder containing manifest.json.
+INSTALL
+1. Open chrome://extensions, turn on Developer mode, click Load unpacked and pick this folder.
+   Updating from 6.3: replace the files in the same folder, then click Reload. Your history stays.
+   Chrome asks you to accept lowes.com access once.
+2. Open the dashboard, then Settings. Choose your ZIP or stores.
+3. On lowes.com choose your store once.
+4. Click Scan Home Depot clearance, then Scan Lowe's. The first scan of a store is a quiet baseline.
+   Scheduled scans then run by themselves while Chrome is open and the computer is awake.
 
-Sign in to Home Depot and your private MAC site in the same desktop Chrome profile. Keep both tabs open and the PC awake. Open the extension dashboard and choose Settings. Saved MAC area follows the ZIP and radius saved on the website and can reuse the last plan when offline. Local ZIP works without MAC. The manual checklist covers the Milford area only. A custom selection from an older version can carry over in manual mode.
+WHAT RUNS BY ITSELF
+- Home Depot clearance: the complete In-Store Clearance list of every store you chose, every 4 hours in the daytime.
+  New SKUs are learned automatically. Items at 50 percent off or more get a direct price and aisle check.
+- Left the list: an item that was 50 percent off or more and disappears from a store's list is checked directly and reported.
+- Lowe's: reported 2 cent items and your own deep markdowns are checked one by one, then clearance pages in rotation.
+- Morning, deep and watchlist scans from 6.3 still run. They now include the clearance list.
+- A scan that Chrome interrupts continues by itself. After a refusal (HTTP 401, 403 or 429) it stops, waits 6, 12 or 24 hours and tries once.
 
-To request a scan from your phone, leave the MAC tab open on the PC. Enable MAC sync and private scan requests in the extension. On the site, request Discovery for one store first. The scanner polls about once per minute. An existing blocked checkpoint needs Resume or Clear checkpoint before a new scan. Requests expire after 30 minutes if unclaimed. Disable private scan requests to run only desktop scans.
+PENNY LISTS
+Add items pastes a list. The toolbar popup adds the item numbers on the page you have open. Listed items are always checked first.
+Use lists for yourself and follow the terms of the site they come from.
 
-Discovery uses up to six rotating category searches and up to twelve pending Internet numbers within the lookup budget. Set the morning lookup cap above zero and leave discovery enabled. Discovery scans check a rotating selection of up to 240 mapped products plus new matches and selected pending SKUs. Morning and deep scans also learn related products. Watch scans prioritize the watchlist and recent leads. A completed store does not imply every SKU returned a price. If blocked, stop and review the session. Only use permitted retailer access.
+WHAT THE SIGNALS MEAN
+- $0.01 or $0.02 listed: the retailer's own page shows that amount for that store.
+- Price gone: this store showed a clearance price before and no longer does.
+- Penny lead: on clearance, units on the shelf, no price shown.
+None of these is a register price. The store decides whether it sells the item.
 
-The first scan at a store records a baseline without sending alerts. Later changes can trigger Chrome alerts. A missing clearance price is a lead. A listed one-cent amount still needs a register check. Scores rank evidence and are not measured probabilities. Stock can change.
+LIMITS
+- Lowe's publishes no data format. If its pages change, scans stop with a clear message instead of guessing.
+- Choosing a Lowe's store by number presses the page's own button. If that fails, results are saved under the store the page reports.
+- Retailer terms restrict automated access. This runs in your own browser at a slow pace for personal use. You decide whether to use it.
 
-Sync sends newly mapped product identities and the latest saved store observations seen in the last 48 hours to your private MAC site. Use Sync all saved results to resend older saved state. Local register feedback stays in Chrome. Record verification on MAC to include it in website analytics. No login credentials are exported. To stop uploads, disable automatic sync. Disabling remote scans separately stops the request listener.
+TESTS
+npm test              all logic and service worker tests
+npm run test:browser  loads the extension in Chromium against stand-in pages. Needs Playwright.
 
-The ZIP and store directory sources and licenses are in DIRECTORY.md. See START-HERE.md in the package root for the website and tests.
+Directory sources and licences are in DIRECTORY.md.

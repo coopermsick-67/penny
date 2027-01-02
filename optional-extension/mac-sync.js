@@ -3,12 +3,15 @@ export const TRACKER_ORIGIN = 'https://mac-penny-intelligence-v8.coopdogg67.chat
 const FIELDS = ['store','sku','itemId','name','price','clearance','status','penny','aisle','stockQty','pickupQty','availability','stockSource','stockLocationId','observedAt','source','aisleObservedAt','aisleSource','deliveryFulfillable','pickupFulfillable'];
 export function syncRows(rows, cutoff = 0, now = Date.now()) {
   return rows.filter(r => {
+    // The tracker stores four-digit Home Depot stores only.
+    if (r.retailer === 'lowes') return false;
     const observed = Date.parse(r.observedAt || '');
     const seen = Date.parse(r.lastSeenAt || '');
     const aisle = Date.parse(r.aisleObservedAt || '');
     const newest = Math.max(Number.isFinite(observed) ? observed : 0, Number.isFinite(seen) ? seen : 0, Number.isFinite(aisle) ? aisle : 0);
     return Number.isFinite(observed) && observed <= now + 60000 && newest >= cutoff;
-  }).map(r => Object.fromEntries(FIELDS.filter(k => r[k] !== undefined).map(k => [k, r[k]])));
+  }).map(r => r.penny && !(r.pickupQty > 0) ? { ...r, penny: false } : r)
+    .map(r => Object.fromEntries(FIELDS.filter(k => r[k] !== undefined).map(k => [k, r[k]])));
 }
 export async function transferRows(rows, postBatch, onProgress = () => {}) {
   const result = { total: rows.length, processed: 0, added: 0, observed: 0, rejected: 0, issues: [] };

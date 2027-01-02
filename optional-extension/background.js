@@ -1,6 +1,5 @@
-// PennyTool v6 Monitor service worker.
-// Active monitoring with chrome.alarms. Scans run in Cooper's signed-in
-// homedepot.com tab using the same request method as PennyTool v5.
+// PennyScope scanner service worker.
+// Scans run on chrome.alarms inside your own homedepot.com and lowes.com tabs.
 // No server, no bot-detection bypass, no messages to Muse or Roman.
 // Genuinely new finds only: notification, badge, optional CSV download.
 // Zero-new runs stay silent.
@@ -12,9 +11,13 @@ import { CATALOG_SKUS, ITEMID_MAP, STORES, STORE_NAME } from "./catalog.js";
 import {
   classifyTransition, enteredClearance, isHotRow, hotReason,
   stageOf, categoryOf, scoreRows, rowsToCsv, notificationSummary, schedulePlan,
-  mergeCatalog, exactAisle, num, sanitizeSettings, storeHasPricedState,
+  mergeCatalog, exactAisle, num, displayStock, pctOff, sanitizeSettings, storeHasPricedState, resumeAt,
   staleBaselineDays, overdueAlarm, enqueueRun, dequeueRun, pruneSelection
 } from "./core.js";
+import { SWEEP_QUERY, PAGE_SIZE, SPLIT_ABOVE, navFor, sweepPlan, collectSweep, sweepSnapshot, vanished } from "./sweep.js";
+import { DEFAULT_SOURCES, cleanSource, pageUrl, searchUrl, readPage, worthKeeping, isLowesStore, lowesStoreKey, LOWES_ORIGIN } from "./lowes.js";
+import { STARTER, mergeLists, activeEntries } from "./lists.js";
+import { sweepInPage, readLowesPage, chooseLowesStore, deliverInPage } from "./inpage.js";
 import { dbGetAll, dbPut, dbPutMany, dbPutManyMulti, dbDeleteMany, metaGet, metaSet, stateMap, feedbackMap } from "./db.js";
 
 const SETTINGS_KEY = "pennytool_v6_settings";
@@ -62,11 +65,16 @@ async function queueRun(type) {
 async function drainQueue() {
   if (running) return;
   const ck = await loadCheckpoint();
-  if (ck && ck.status !== "finished") return;
   const got = await chrome.storage.local.get(QUEUE_KEY);
-  const { type, rest } = dequeueRun(got[QUEUE_KEY] || []);
+  let { type, rest } = dequeueRun(got[QUEUE_KEY] || []);
+  if (ck && ck.status !== "finished") {
+    // A held Home Depot scan must not keep Lowe's waiting.
+    if (!(got[QUEUE_KEY] || []).includes("lowes")) return;
+    type = "lowes"; rest = got[QUEUE_KEY].filter(t => t !== "lowes");
+  }
   if (!type) return;
   await chrome.storage.local.set({ [QUEUE_KEY]: rest });
+  if (type === "lowes") { await runLowes("queued"); return; }
   await setProgress("Running queued " + type + " scan that came due during the last scan.");
   await startRun(type, "queued");
 }
@@ -81,13 +89,14 @@ async function scheduleAlarms() {
   if(settings.remoteScans && settings.macSync) {
     if(!(await chrome.alarms.getAll()).some(a=>a.name==="mac-requests")) await chrome.alarms.create("mac-requests",{periodInMinutes:1});
   } else await chrome.alarms.clear("mac-requests");
+  if (!(await chrome.alarms.getAll()).some(a => a.name === "watchdog")) await chrome.alarms.create("watchdog", { periodInMinutes: 5 });
   const plan = schedulePlan(settings, new Date());
   // Create first, clear disabled after. Clearing first leaves a window
   // with no alarms at all if the service worker dies in between.
   for (const item of plan) {
     chrome.alarms.create(item.alarm, { when: item.when.getTime() });
   }
-  for (const name of ["deep-sun", "deep-mon", "morning", "watch"]) {
+  for (const name of ["deep-sun", "deep-mon", "morning", "watch", "clearance", "lowes"]) {
     if (!plan.some(item => item.alarm === name)) await chrome.alarms.clear(name);
   }
   return plan;
@@ -126,8 +135,8 @@ async function notifyOnceBlocked(reason, category = "blocked") {
   chrome.notifications.create("pennytool-blocked", {
     type: "basic",
     iconUrl: "icon128.png",
-    title: "PennyTool Monitor stopped",
-    message: reason + " Open the dashboard for details. No retry until you resume or the next schedule."
+    title: "PennyScope scan stopped",
+    message: reason + " Open the dashboard for details."
   });
 }
 
@@ -189,11 +198,11 @@ async function setPauseFlag(tabId, value) {
   } catch (e) { /* tab may be navigating */ }
 }
 
-async function waitWhilePaused(tabId) {
+async function waitWhilePaused() {
   while (true) {
     const got = await chrome.storage.local.get(PAUSE_KEY);
     if (!got[PAUSE_KEY]) return;
-    await setProgress("Paused. Hit Resume in PennyTool to continue.", "paused");
+    await setProgress("Paused. Hit Resume in PennyScope to continue.", "paused");
     await sleep(2000);
   }
 }
@@ -221,8 +230,8 @@ async function runOneStore(tabId, store, skus, mapped, concurrency, aisleMode, s
             " - chunk " + doneChunks + "/" + totalChunks);
         } catch (e) { /* progress only */ }
       };
-      const Q = `query mediaPriceInventory($itemIds:[String!]!,$storeId:String!){products(itemIds:$itemIds){itemId identifiers{productLabel storeSkuNumber} pricing(storeId:$storeId){value clearance{value}} fulfillment(storeId:$storeId){anchorStoreStatusType fulfillmentOptions{type fulfillable services{type locations{isAnchor locationId type inventory{quantity isInStock isOutOfStock isLimitedQuantity isUnavailable maxAllowedBopisQty} storeName}}}}}}`;
-      const QOLD = `query mediaPriceInventory($itemIds:[String!]!,$storeId:String!){products(itemIds:$itemIds){itemId identifiers{productLabel storeSkuNumber} pricing(storeId:$storeId){value clearance{value}} fulfillment(storeId:$storeId){anchorStoreStatusType fulfillmentOptions{type fulfillable}}}}`;
+      const Q = `query mediaPriceInventory($itemIds:[String!]!,$storeId:String!){products(itemIds:$itemIds){itemId identifiers{productLabel storeSkuNumber} pricing(storeId:$storeId){value original clearance{value}} fulfillment(storeId:$storeId){anchorStoreStatusType fulfillmentOptions{type fulfillable services{type locations{isAnchor locationId type inventory{quantity isInStock isOutOfStock isLimitedQuantity isUnavailable maxAllowedBopisQty} storeName}}}}}}`;
+      const QOLD = `query mediaPriceInventory($itemIds:[String!]!,$storeId:String!){products(itemIds:$itemIds){itemId identifiers{productLabel storeSkuNumber} pricing(storeId:$storeId){value original clearance{value}} fulfillment(storeId:$storeId){anchorStoreStatusType fulfillmentOptions{type fulfillable}}}}`;
       const QA = "query aislebay($storeId:String!,$storeSkuIds:[String!]!){aislebay(storeId:$storeId,storeSkuIds:$storeSkuIds){storeSkus{storeSkuId aisleBayInfo{aisle bay}}}}";
       let useRich = true;
       const rows = [], aisleMap = {}, pricedSkus = new Set();
@@ -231,7 +240,7 @@ async function runOneStore(tabId, store, skus, mapped, concurrency, aisleMode, s
       const sleep = ms => new Promise(r => setTimeout(r, ms));
       const waitPause = async () => {
         while (document.documentElement.dataset.pennytoolPause === "1" && !stats.blocked) {
-          try { localStorage.setItem("pennytool_progress", "PAUSED at store " + store + " - hit Resume in PennyTool"); } catch (e) { /* progress only */ }
+          try { localStorage.setItem("pennytool_progress", "PAUSED at store " + store + " - hit Resume in PennyScope"); } catch (e) { /* progress only */ }
           await sleep(500);
         }
       };
@@ -340,7 +349,9 @@ async function runOneStore(tabId, store, skus, mapped, concurrency, aisleMode, s
           const availability = !inv ? "unknown" : inv.isUnavailable ? "unavailable" : inv.isOutOfStock ? "out_of_stock" :
             inv.isLimitedQuantity ? "limited" : inv.isInStock ? "in_stock" : "unknown";
           rows.push({ store, sku, itemId: p.itemId, name: p.identifiers && p.identifiers.productLabel,
-            price: p.pricing && p.pricing.value, clearance: cl && cl.value,
+            // "original" still shows the regular price after a markdown replaces "value".
+            retailer: "homedepot",
+            price: p.pricing && (Math.max(Number(p.pricing.original) || 0, Number(p.pricing.value) || 0) || p.pricing.value), clearance: cl && cl.value,
             status: ful.anchorStoreStatusType, stockQty: pickupQty, pickupQty,
             stockSource: suspectAggregate ? "suspect_online_aggregate" : pickupQty != null ? "pickup_anchor" : "unknown",
             stockLocationId: pickupLoc ? String(pickupLoc.locationId) : "", rawPickupQty,
@@ -348,7 +359,7 @@ async function runOneStore(tabId, store, skus, mapped, concurrency, aisleMode, s
             source: "homedepot_graphql_mediaPriceInventory", availability,
             isInStock: inv ? inv.isInStock : null, isLimitedQuantity: inv ? inv.isLimitedQuantity : null,
             penny: ful.anchorStoreStatusType === "CLEARANCE" && (!cl || cl.value == null) &&
-              (deliveryFulfillable || (pickupQty != null && pickupQty > 0)) });
+              pickupQty != null && pickupQty > 0 });
         }
         tick("Prices");
       });
@@ -416,12 +427,42 @@ async function runOneStore(tabId, store, skus, mapped, concurrency, aisleMode, s
   return res[0].result;
 }
 
-function normSku(v) { return String(v || "").replace(/\D/g, "").replace(/^0+/, "") || "0"; }
-function pickExactItemId(products, sku) {
-  for (const pr of products || []) {
-    if (pr && pr.itemId && normSku(pr.storeSku) === normSku(sku)) return String(pr.itemId);
+// Reads a store's complete In-Store Clearance list through its own tab.
+async function sweepStore(tabId, store, label) {
+  const observedAt = new Date().toISOString();
+  const read = async (nav, stopAbove) => {
+    const res = await chrome.scripting.executeScript({ target: { tabId }, func: sweepInPage,
+      args: [store, SWEEP_QUERY, nav, PAGE_SIZE, 60, stopAbove, label] });
+    return (res[0] && res[0].result) || { products: [], error: "No response from the Home Depot tab" };
+  };
+  const head = await read(navFor(), SPLIT_ABOVE);
+  let products = head.products || [], blocked = head.blocked || "", error = head.error || "";
+  if (head.split) for (const nav of sweepPlan(head.total, head.dimensions)) {
+    await waitWhilePaused(tabId);
+    const part = await read(nav, 0);
+    products = products.concat(part.products || []);
+    if (part.blocked) { blocked = part.blocked; break; }
+    if (part.error) { error = part.error; break; }
+    await sleep(1200);
   }
-  return null;
+  const result = collectSweep(products, head.total, store, observedAt);
+  // Zero clearance items is a valid answer. A failed request is not.
+  return { ...result, blocked, error: result.rows.length ? "" : error, complete: !blocked && !error && (result.complete || head.total === 0) };
+}
+
+// A sweep also teaches the catalog which Internet number belongs to which SKU.
+async function learnPairs(rows, mapped, catalog) {
+  const known = new Set(catalog);
+  const matches = collectResults([{ sku: "clearance", products: rows.map(r => ({ itemId: r.itemId, storeSku: r.sku, name: r.name })) }], mapped, 5000);
+  if (!matches.rows.length) return 0;
+  const got = await chrome.storage.local.get([MAP_KEY, NEG_KEY]);
+  const imported = got[MAP_KEY] || {}, neg = got[NEG_KEY] || {};
+  const outbox = await metaGet("catalogOutbox", {});
+  for (const row of matches.rows) { imported[row.sku] = mapped[row.sku] = row.itemId; delete neg[row.sku]; outbox[row.sku] = row; }
+  await chrome.storage.local.set({ [MAP_KEY]: imported, [NEG_KEY]: neg });
+  await metaSet("extraSkus", mergeCatalog(await metaGet("extraSkus", []), matches.rows.map(r => r.sku)));
+  await metaSet("catalogOutbox", outbox);
+  return matches.rows.filter(r => !known.has(r.sku)).length;
 }
 
 // Auto itemId lookup, same method as v5, capped per run so monitoring does
@@ -575,7 +616,9 @@ function hotPriority(row) {
   return p;
 }
 
-async function applyStoreRows(rows, runId, prevMap, hot, feedback, baselineStore = false) {
+// opts.firstSweep: rows with no history are a baseline, not news.
+// opts.left: SKUs that dropped off this store's clearance list.
+async function applyStoreRows(rows, runId, prevMap, hot, feedback, baselineStore = false, opts = {}) {
   const changed = [];
   const findCandidates = [];
   const nowIso = new Date().toISOString();
@@ -600,7 +643,20 @@ async function applyStoreRows(rows, runId, prevMap, hot, feedback, baselineStore
       }
       continue;
     }
-    const transition = classifyTransition(prev, row);
+    // Remember the last markdown this store showed, so a price that later
+    // disappears can be told apart from one that never existed.
+    const last = num(row.clearance) != null ? row : prev && num(prev.clearance) != null ?
+      { clearance: prev.clearance, observedAt: prev.observedAt } : prev && num(prev.lastClearance) != null ?
+      { clearance: prev.lastClearance, observedAt: prev.lastClearanceAt } : null;
+    if (last && Date.now() - Date.parse(last.observedAt || "") < 45 * 86400000) {
+      row.lastClearance = last.clearance; row.lastClearanceAt = last.observedAt;
+    }
+    let transition = classifyTransition(prev, row);
+    const gone = opts.left && opts.left.get(row.sku);
+    if (gone && !transition.isNew && transition.type !== "review" && gone.pct >= 50 && num(row.clearance) == null &&
+        !["out_of_stock", "unavailable"].includes(row.availability)) {
+      transition = { isNew: true, type: "left_list", reason: "Left this store's clearance list. Last seen at $" + Number(gone.clearance).toFixed(2) + ", " + gone.pct + "% off" };
+    }
     const stateRow = {
       ...row,
       key,
@@ -617,12 +673,14 @@ async function applyStoreRows(rows, runId, prevMap, hot, feedback, baselineStore
     prevMap[key] = stateRow;
     changed.push(stateRow);
     if (transition.isNew) {
+      const baseline = (baselineStore || (!!opts.firstSweep && !prev)) && stateRow.stage !== "cent";
       // Baseline store: first sighting, not genuinely new. Record it for
       // the dashboard New list, mark seen, and keep it out of alerts.
       findCandidates.push({ ...stateRow, isNew: true, transition: transition.type,
-        transitionReason: baselineStore ? "Baseline first sighting at this store. " + transition.reason : transition.reason,
-        runId, seen: baselineStore, baseline: baselineStore, foundAt: nowIso });
+        transitionReason: baseline ? "Baseline first sighting at this store. " + transition.reason : transition.reason,
+        runId, seen: baseline, baseline, foundAt: nowIso });
     }
+    if (row.retailer === "lowes") continue; // The hot list holds Home Depot SKUs only.
     if (isHotRow(stateRow) || enteredClearance(prev, stateRow)) {
       hot[stateRow.sku] = { reason: hotReason(stateRow), lastHotAt: Date.now(), priority: hotPriority(stateRow) };
     } else if (stateRow.stage === "normal" && hot[stateRow.sku]) {
@@ -654,6 +712,7 @@ async function applyStoreRows(rows, runId, prevMap, hot, feedback, baselineStore
 }
 
 async function saveCheckpoint(ck) {
+  if (ck.status === "blocked" && !ck.blockedAt) { ck.blockedAt = Date.now(); ck.blockCount = (ck.blockCount || 0) + 1; }
   ck.heartbeat = new Date().toISOString();
   ck.updatedAt = ck.heartbeat;
   await chrome.storage.local.set({ [CHECKPOINT_KEY]: ck });
@@ -673,7 +732,7 @@ async function finishRun(ck, status, reason, finds) {
     findsCount: finds.filter(f => !f.baseline).length,
     baselineFindsCount: finds.filter(f => f.baseline).length,
     staleBaselineDays: ck.staleBaselineDays || null,
-    lookup: ck.lookup || null
+    lookup: ck.lookup || null, swept: ck.swept || 0, rows: ck.rows || 0, gaps: ck.gaps || 0
   };
   await dbPut("runs", run);
   return run;
@@ -693,7 +752,7 @@ async function announceFinds(finds, settings, opts = {}) {
   if (!finds.length) return;
   await updateBadge();
   if (settings.notifications) {
-    const summary = notificationSummary(finds, STORE_NAME, opts);
+    const summary = notificationSummary(finds, { ...(await storeNames()), ...STORE_NAME }, opts);
     if (summary) {
       chrome.notifications.create("pennytool-new-" + Date.now(), {
         type: "basic", iconUrl: "icon128.png", title: summary.title, message: summary.message
@@ -775,6 +834,7 @@ async function startRun(type,trigger,resumeCk=null,request=null){
     if(!resumeCk&&!request) await queueRun(type);
     return {ok:false,queued:true};
   }
+  if(type==="lowes") return runLowes(trigger);
   preparing=true;
   try{return await executeRun(type,trigger,resumeCk,request);}
   catch(e){
@@ -806,21 +866,22 @@ async function executeRun(type,trigger,resumeCk,request) {
       if(request) throw err;
       plan=await metaGet("lastPlan",null);
       if(plan) ({catalog,mapped,targets,blocked}=combinePlan(catalog,mapped,plan));
-      else if(settings.areaMode==="site"&&!ck) throw Error("Open MAC and sign in or select a local ZIP in Settings.");
     }
   }
-  if(ck) skus=ck.skus;
+  const reported=activeEntries(await metaGet("pennyLists",[]),"homedepot").map(e=>e.id).filter(k=>!blocked.has(k)).slice(0,400);
+  catalog=mergeCatalog(catalog,reported);
+  if(ck) {skus=ck.skus;ck.status="running";ck.blockedAt=null;}
   else {
     const area=request||settings.areaMode==="site"&&plan ? plan.stores :
       settings.areaMode==="manual"?STORES.filter(x=>settings.enabledStores.includes(x.id)):await localStores(zip,radius);
     const stores=area.filter(s=>!request||request.scope.includes(s.id)).map(x=>x.id);
     if(request&&stores.length!==request.scope.length) throw Error("Requested stores changed.");
-    const scope=type==="discovery"?"discovery":type==="watch"||type==="morning"&&settings.morningScope==="hot"?"hot":"full";
+    const scope=type==="clearance"?"clearance":type==="discovery"?"discovery":type==="watch"||type==="morning"&&settings.morningScope==="hot"?"hot":"full";
     const rotation=await metaGet("rotation",0);
     const selection=selectTargets({catalog,mapped,hot,targets,focus:scope==="discovery",limit:scope==="discovery"?240:settings.watchCap,offset:rotation});
     skus=scope==="full"?catalog:[...new Set([...selection.picks,...selection.due.slice(0,40)])];
     if(scope!=="full") await metaSet("rotation",selection.next);
-    skus=skus.filter(k=>!blocked.has(k));
+    skus=type==="clearance"?reported.filter(k=>mapped[k]).slice(0,200):[...new Set([...reported,...skus])].filter(k=>!blocked.has(k));
     ck={id:request?.id||"run-"+Date.now(),type,trigger,scope,startedAt:new Date().toISOString(),stores,completedStores:[],
       skus,skuCount:skus.length,status:"running",findsCount:0,connected:settings.macSync,
       zip:request?.zip||(settings.areaMode==="manual"?"":plan?.zip||zip),radius:request?.radius||plan?.radius||radius};
@@ -830,7 +891,8 @@ async function executeRun(type,trigger,resumeCk,request) {
     await setProgress("No stores enabled. Turn stores on in Settings.", "idle");
     return { ok: false, reason: "no stores" };
   }
-  if (!skus.length) {
+  const sweeping = ck.type === "clearance" || (settings.clearanceInDeep && ["deep", "morning"].includes(ck.type));
+  if (!skus.length && !sweeping) {
     const run = await finishRun(ck, "skipped", "Hot watchlist is empty. Run a deep or morning scan first.", []);
     await report(ck,"partial","No watchlist items to scan.");
     await setProgress("Watch scan skipped. Hot watchlist is empty. No alert sent.", "idle");
@@ -846,7 +908,7 @@ async function executeRun(type,trigger,resumeCk,request) {
   try {
     if (!resumeCk) {
       const runs = await dbGetAll("runs");
-      const lastFinished = runs.filter(r => r.status === "finished")
+      const lastFinished = runs.filter(r => r.status === "finished" && r.type !== "lowes")
         .sort((a, b) => String(b.finishedAt).localeCompare(String(a.finishedAt)))[0];
       ck.staleBaselineDays = lastFinished ? staleBaselineDays(lastFinished.finishedAt) : null;
     }
@@ -869,7 +931,7 @@ async function executeRun(type,trigger,resumeCk,request) {
       ck.status = "blocked";
       await saveCheckpoint(ck);
       await finishRun(ck, "blocked", "Could not read the Home Depot tab: " + probe.error, allFinds);
-      await notifyOnceBlocked("PennyTool could not read the Home Depot tab. Open homedepot.com, then Resume.", "tab-unreadable");
+      await notifyOnceBlocked("PennyScope could not read the Home Depot tab. Open homedepot.com, then Resume.", "tab-unreadable");
       await setProgress("Stopped. Could not read the Home Depot tab (" + probe.error + "). Open homedepot.com, then hit Resume. Checkpoint kept.", "blocked");
       return { ok: false, reason: "tab unreadable" };
     }
@@ -885,8 +947,8 @@ async function executeRun(type,trigger,resumeCk,request) {
     const lookupCap = ck.type==="discovery"?Math.min(60,settings.morningLookupCap):ck.type === "deep" ? settings.deepLookupCap :
       ck.type === "morning" ? settings.morningLookupCap : settings.watchLookupCap;
     const prevMapEarly = await stateMap();
-    if (!ck.lookupDone) {
-      const prioritySkus = new Set(Object.keys(hot));
+    if (!ck.lookupDone && ck.type !== "clearance") {
+      const prioritySkus = new Set([...reported, ...Object.keys(hot)]);
       for (const r of Object.values(prevMapEarly)) {
         if (exactAisle(r.aisle)) prioritySkus.add(r.sku);
       }
@@ -921,8 +983,6 @@ async function executeRun(type,trigger,resumeCk,request) {
       (ck.type === "watch" && settings.watchAisleUnmapped) ? "flagged_unmapped" : "flagged";
     const prevMap = prevMapEarly;
     const feedback = await feedbackMap();
-    const expectedPriced = skus.filter(s => mapped[s]).length;
-    const minPriced = expectedPriced > 20 ? Math.floor(expectedPriced * 0.5) : 0;
     // Baseline is per store, judged before this run writes anything.
     const baselineStores = new Set(ck.stores.filter(store =>
       !storeHasPricedState(Object.values(prevMap), store)));
@@ -936,8 +996,8 @@ async function executeRun(type,trigger,resumeCk,request) {
       if (ck.completedStores.includes(store)) continue;
       await waitWhilePaused(tab.id);
       const idx = ck.completedStores.length + 1;
-      await setProgress("Scanning " + (STORE_NAME[store] || store) + " #" + store +
-        " (" + idx + "/" + ck.stores.length + "), " + skus.length + " SKUs.");
+      await setProgress((sweeping ? "Reading the clearance list at " : "Scanning ") + (STORE_NAME[store] || "store") + " #" + store +
+        " (" + idx + "/" + ck.stores.length + ")" + (skus.length ? ", " + skus.length + " tracked SKUs" : "") + ".");
       const poll = setInterval(async () => {
         try {
           const r = await chrome.scripting.executeScript({
@@ -947,13 +1007,38 @@ async function executeRun(type,trigger,resumeCk,request) {
           if (r[0] && r[0].result) await setProgress(r[0].result);
         } catch (e) { /* tab busy */ }
       }, 3000);
-      let result = null;
+      let result = null, sweep = null, left = new Map(), wanted = skus;
+      let expectedPriced = skus.filter(s => mapped[s]).length, minPriced = 0;
+      const firstSweep = sweeping && !(await metaGet("sweep:" + store, null));
       try {
-        for (let attempt = 0; attempt < 2; attempt++) {
-          result = await runOneStore(tab.id, store, skus, mapped, settings.concurrency, aisleMode, idx, ck.stores.length, knownAisleByStore[store] || []);
+        if (sweeping) {
+          sweep = await sweepStore(tab.id, store, "Store " + store + " (" + idx + "/" + ck.stores.length + ")");
+          if (sweep.error && !sweep.blocked && ck.type === "clearance") {
+            await setProgress("Store " + store + " clearance list did not load (" + sweep.error + "). Cooling down 30s, then one retry.");
+            await sleep(30000);
+            sweep = await sweepStore(tab.id, store, "Store " + store + " retry");
+            if (sweep.error && !sweep.blocked) throw Error("Clearance list unavailable: " + sweep.error);
+          }
+          if (!sweep.blocked) {
+            ck.discovered = (ck.discovered || 0) + await learnPairs(sweep.rows, mapped, catalog);
+            const gone = vanished(await metaGet("sweep:" + store, null), sweep).filter(v => mapped[v.sku]).slice(0, 120);
+            left = new Map(gone.map(v => [v.sku, v]));
+            const seen = new Set(sweep.rows.map(r => r.sku));
+            // Everything deep enough to drive for gets a direct price check with its aisle.
+            const strong = sweep.rows.filter(r => mapped[r.sku] && (isHotRow(r) || (pctOff(r) ?? 0) >= 50))
+              .sort((a, b) => (pctOff(b) ?? 0) - (pctOff(a) ?? 0)).slice(0, 120).map(r => r.sku);
+            wanted = [...new Set([...left.keys(), ...strong, ...skus.filter(k => !seen.has(k))])];
+          }
+        }
+        expectedPriced = wanted.filter(s => mapped[s]).length;
+        minPriced = expectedPriced > 20 ? Math.floor(expectedPriced * 0.5) : 0;
+        if (sweep && sweep.blocked) result = { rows: [], stats: { blocked: sweep.blocked } };
+        else if (!wanted.length) result = { rows: [], stats: {} };
+        else for (let attempt = 0; attempt < 2; attempt++) {
+          result = await runOneStore(tab.id, store, wanted, mapped, settings.concurrency, ck.type === "clearance" ? "all" : aisleMode, idx, ck.stores.length, knownAisleByStore[store] || []);
           if (result.stats && result.stats.blocked) break;
           const priced = result.rows.filter(r => r.status !== "AISLEBAY").length;
-          if (storeAccepted(result, priced, minPriced)) break;
+          if (ck.type === "clearance" || storeAccepted(result, priced, minPriced)) break;
           if (attempt === 0) {
             await setProgress("Store " + store + " returned only " + priced + "/" + expectedPriced +
               " priced rows. Cooling down 30s, then one retry. Store not marked done.");
@@ -966,7 +1051,7 @@ async function executeRun(type,trigger,resumeCk,request) {
         ck.status = "blocked";
         await saveCheckpoint(ck);
         await finishRun(ck, "blocked", "Scan error at store " + store + ": " + String(e.message || e).slice(0, 160), allFinds);
-        await notifyOnceBlocked("PennyTool scan error at store " + store + ". Check the Home Depot tab, then Resume.", "scan-error");
+        await notifyOnceBlocked("PennyScope scan error at store " + store + ". Check the Home Depot tab, then Resume.", "scan-error");
         await setProgress("Stopped at store " + store + ": " + String(e.message || e).slice(0, 160) +
           ". Completed stores are saved. Fix the Home Depot tab, then Resume.", "blocked");
         if (allFinds.length) await announceFinds(allFinds, settings, announceOpts);
@@ -985,7 +1070,7 @@ async function executeRun(type,trigger,resumeCk,request) {
         return { ok: false, reason: "blocked" };
       }
       const priced = result.rows.filter(r => r.status !== "AISLEBAY").length;
-      if (!storeAccepted(result, priced, minPriced)) {
+      if (ck.type !== "clearance" && !storeAccepted(result, priced, minPriced)) {
         ck.status = "blocked";
         await saveCheckpoint(ck);
         await finishRun(ck, "blocked", "Store " + store + " returned " + priced + "/" + expectedPriced + " priced rows after retry. Treated as throttling.", allFinds);
@@ -996,10 +1081,20 @@ async function executeRun(type,trigger,resumeCk,request) {
         return { ok: false, reason: "throttled" };
       }
 
-      const finds = await applyStoreRows(result.rows, ck.id, prevMap, hot, feedback, baselineStores.has(store));
+      // The direct check wins over the listing for the same SKU.
+      const direct = new Set(result.rows.filter(r => r.status !== "AISLEBAY").map(r => r.sku));
+      const aisles = new Map(result.rows.filter(r => r.aisle).map(r => [r.sku, r]));
+      const listed = (sweep ? sweep.rows : []).filter(r => !direct.has(r.sku)).map(r => aisles.has(r.sku) ?
+        { ...r, aisle: aisles.get(r.sku).aisle, aisleObservedAt: aisles.get(r.sku).aisleObservedAt, aisleSource: aisles.get(r.sku).aisleSource } : r);
+      const inList = new Set(listed.map(r => r.sku));
+      const finds = await applyStoreRows([...listed, ...result.rows.filter(r => !inList.has(r.sku))], ck.id, prevMap, hot, feedback,
+        baselineStores.has(store), { firstSweep, left });
+      if (sweep && sweep.complete) await metaSet("sweep:" + store, sweepSnapshot(sweep));
       allFinds.push(...finds);
-      ck.rows=(ck.rows||0)+priced;
-      ck.gaps=(ck.gaps||0)+(result.stats?.failedChunks||0)+Math.max(0,expectedPriced-priced);
+      ck.blockCount = 0;
+      ck.swept = (ck.swept || 0) + (sweep ? sweep.rows.length : 0);
+      ck.rows=(ck.rows||0)+priced+listed.length;
+      ck.gaps=(ck.gaps||0)+(result.stats?.failedChunks||0)+(ck.type==="clearance"?0:Math.max(0,expectedPriced-priced))+(sweep&&!sweep.complete?1:0);
       ck.completedStores.push(store);
       await report(ck,"running","Saved store #"+store+" on desktop");
       ck.findsCount = (ck.findsCount || 0) + finds.length;
@@ -1035,6 +1130,7 @@ async function executeRun(type,trigger,resumeCk,request) {
     keepAliveTimer = null;
     heartbeatTimer = null;
     await updateBadge();
+    launch(sendToSite(false));
   }
 }
 
@@ -1053,8 +1149,13 @@ function storeAccepted(result, priced, minPriced) {
 
 async function maybeResume(trigger) {
   const ck = await loadCheckpoint();
-  if (!ck || ck.status === "finished") return false;
-  if (ck.status === "blocked" && trigger !== "manual") return false;
+  if (!ck || ck.status === "finished" || running || preparing) return false;
+  if (ck.status === "blocked" && trigger !== "manual") {
+    if (!(await getSettings()).autoResume || !(Date.now() >= resumeAt(ck))) return false;
+    await setProgress("The wait after the last block is over. Trying the " + ck.type + " scan once more.");
+    await startRun(ck.type, "auto-resume", ck);
+    return true;
+  }
   const heartbeat = Date.parse(ck.heartbeat || ck.updatedAt || "");
   const stale = !Number.isFinite(heartbeat) || Date.now() - heartbeat > 5 * 60000;
   if (trigger !== "manual" && !stale) return false;
@@ -1064,21 +1165,244 @@ async function maybeResume(trigger) {
   return true;
 }
 
+async function storeNames() {
+  const names = {};
+  for (const file of ["stores.json", "lowes-stores.json"]) {
+    try { for (const s of await (await fetch(chrome.runtime.getURL(file))).json()) names[s.id] = s.name; } catch (e) { /* ids still work */ }
+  }
+  return names;
+}
+
+const LOWES_TAB = "pennytool_lowes_tab";
+async function lowesTab() {
+  const saved = (await chrome.storage.local.get(LOWES_TAB))[LOWES_TAB];
+  const old = saved ? await chrome.tabs.get(saved).catch(() => null) : null;
+  // Only reuse the tab this scanner opened. Never navigate one you are using.
+  if (old && !old.active && String(old.url || "").startsWith(LOWES_ORIGIN)) return old.id;
+  const tab = await chrome.tabs.create({ url: LOWES_ORIGIN + "/", pinned: true, active: false });
+  await chrome.storage.local.set({ [LOWES_TAB]: tab.id });
+  return tab.id;
+}
+async function openLowes(tabId, url) {
+  await chrome.tabs.update(tabId, { url });
+  await sleep(lowesPace.settle);
+  const deadline = Date.now() + 45000;
+  while (Date.now() < deadline) {
+    const t = await chrome.tabs.get(tabId).catch(() => null);
+    if (!t) throw Error("The Lowe's tab was closed.");
+    if (t.status === "complete") break;
+    await sleep(500);
+  }
+  await sleep(lowesPace.min + Math.random() * lowesPace.spread);
+}
+// Ordinary reading pace: one page every four to eight seconds.
+export const lowesPace = { settle: 1200, min: 2800, spread: 3600 };
+async function readLowes(tabId) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const res = await chrome.scripting.executeScript({ target: { tabId }, world: "MAIN", func: readLowesPage });
+    const page = readPage(res[0] && res[0].result);
+    if (page.blocked || page.rows.length || attempt) return page;
+    await sleep(lowesPace.min);
+  }
+}
+async function lowesSources() {
+  const saved = (await metaGet("lowesSources", [])).map(s => cleanSource(s.url, s.name)).filter(Boolean);
+  return [...saved, ...DEFAULT_SOURCES];
+}
+
+// Lowe's scan. Opens normal lowes.com pages in one background tab: first the
+// reported 2 cent items and your best leads, then clearance pages in rotation.
+// Each run continues where the last one ended.
+async function runLowes(trigger) {
+  if (running || preparing) { await queueRun("lowes"); return { ok: false, queued: true }; }
+  const settings = await getSettings();
+  const hold = await metaGet("lowesHold", null);
+  if (hold && hold.until > Date.now() && trigger !== "manual") return { ok: false, reason: "cooling down" };
+  running = true;
+  const alive = setInterval(() => { chrome.runtime.getPlatformInfo(() => {}); }, 20000);
+  const run = { id: "lowes-" + Date.now(), type: "lowes", trigger, startedAt: new Date().toISOString(), status: "finished", reason: "",
+    stores: [], completedStores: [], skuCount: 0, scope: "lowes", findsCount: 0, baselineFindsCount: 0, staleBaselineDays: null, lookup: null, pages: 0, rows: 0 };
+  const finds = [], notes = [];
+  let tabId = null;
+  try {
+    await setProgress("Starting Lowe's scan.");
+    const feedback = await feedbackMap(), prevMap = await stateMap();
+    const names = await storeNames();
+    const lowesRows = () => Object.values(prevMap).filter(r => r.retailer === "lowes");
+    const seenStores = new Set(lowesRows().map(r => r.store));
+    const lists = activeEntries(await metaGet("pennyLists", []), "lowes");
+    tabId = await lowesTab();
+    const visit = async (url, text) => {
+      await waitWhilePaused(null);
+      await setProgress("Lowe's: " + text);
+      await openLowes(tabId, url);
+      const page = await readLowes(tabId);
+      run.pages++;
+      if (page.blocked) throw Object.assign(Error("Lowe's refused the page (" + page.blocked + ")"), { refused: true });
+      if (page.store && !run.stores.includes(page.store)) { run.stores.push(page.store); run.completedStores.push(page.store); }
+      return page;
+    };
+    const save = async rows => {
+      if (!rows.length) return;
+      run.rows += rows.length;
+      const fresh = rows.filter(r => !seenStores.has(r.store));
+      const known = rows.filter(r => seenStores.has(r.store));
+      if (fresh.length) finds.push(...await applyStoreRows(fresh, run.id, prevMap, {}, feedback, true, { retailer: "lowes" }));
+      if (known.length) finds.push(...await applyStoreRows(known, run.id, prevMap, {}, feedback, false, { retailer: "lowes" }));
+    };
+
+    const wantedStores = settings.lowesStores.match(/\d{4}/g) || [];
+    if (wantedStores.length) {
+      const turn = await metaGet("lowesStoreTurn", 0), want = wantedStores[turn % wantedStores.length];
+      await metaSet("lowesStoreTurn", (turn + 1) % wantedStores.length);
+      await setProgress("Lowe's: switching to " + (names["L" + want] || "store " + want) + ".");
+      await openLowes(tabId, LOWES_ORIGIN + "/store/" + want);
+      const pressed = await chrome.scripting.executeScript({ target: { tabId }, func: chooseLowesStore });
+      await sleep(lowesPace.min);
+      if (!(pressed[0] && pressed[0].result)) notes.push("Store " + want + " could not be selected. Results were saved under the store lowes.com showed.");
+    }
+
+    // 1. Direct checks: reported 2 cent items, then your own deep markdowns.
+    const misses = await metaGet("lowesMisses", {});
+    const week = Date.now() - 7 * 86400000;
+    const own = lowesRows().filter(r => stageOf(r) === "cent" || (pctOff(r) ?? 0) >= 75)
+      .sort((a, b) => String(a.observedAt).localeCompare(String(b.observedAt)));
+    const targets = new Map();
+    for (const e of lists) if (!(misses[e.id] > week)) targets.set(e.id, { id: e.id, name: e.name, url: searchUrl(e.id) });
+    for (const r of own) if (!targets.has(r.sku)) targets.set(r.sku, { id: r.sku, name: r.name, url: r.link || searchUrl(r.sku) });
+    const all = [...targets.values()], from = all.length ? (await metaGet("lowesCheckTurn", 0)) % all.length : 0;
+    const turn = all.slice(from).concat(all.slice(0, from)).slice(0, settings.lowesChecks);
+    let n = 0;
+    for (const t of turn) {
+      const page = await visit(t.url, "checking item " + t.id + " (" + ++n + "/" + turn.length + ")");
+      const match = page.rows.filter(r => r.sku === t.id || r.itemId === t.id);
+      if (!match.length) misses[t.id] = Date.now(); else delete misses[t.id];
+      if (match.length && !match[0].store) throw Error("lowes.com did not say which store its prices are for. Choose your store there, then scan again.");
+      await save(match.map(r => r.name ? r : { ...r, name: t.name || "" }));
+      await metaSet("lowesCheckTurn", (from + n) % Math.max(1, all.length));
+    }
+    for (const k of Object.keys(misses)) if (misses[k] < week) delete misses[k];
+    await metaSet("lowesMisses", misses);
+
+    // 2. Clearance pages.
+    const sources = await lowesSources();
+    const cursor = await metaGet("lowesCursor", { source: 0, page: 0 });
+    let index = cursor.source % sources.length, pageNo = cursor.page || 0, last = "", unreadable = 0, finished = 0;
+    const tracked = new Set([...targets.keys(), ...lowesRows().map(r => r.sku)]);
+    for (let i = 0; i < settings.lowesPages && finished < sources.length; i++) {
+      const source = sources[index];
+      const page = await visit(pageUrl(source.url, pageNo), source.name + ", page " + (pageNo + 1) + (page0(source) ? "/" + page0(source) : ""));
+      if (page.pages) source.pages = page.pages;
+      const signature = page.rows.map(r => r.sku).join();
+      run.skuCount += page.rows.length;
+      if (page.rows.length && !page.rows.some(r => r.store)) throw Error("lowes.com did not say which store its prices are for. Choose your store there, then scan again.");
+      const repeat = signature && signature === last;
+      if (!repeat) await save(page.rows.filter(r => worthKeeping(r, tracked)));
+      unreadable = page.rows.length ? 0 : unreadable + 1;
+      last = signature;
+      if (!page.rows.length || repeat || (page.pages && pageNo + 1 >= page.pages) || pageNo >= 39) { index = (index + 1) % sources.length; pageNo = 0; last = ""; finished++; }
+      else pageNo++;
+      await metaSet("lowesCursor", { source: index, page: pageNo });
+      if (unreadable >= 4) throw Error("Four Lowe's pages in a row had no readable products. The page layout may have changed.");
+    }
+    await metaSet("lowesHold", null);
+    await setProgress("Done. Lowe's scan read " + run.pages + " pages and saved " + run.rows + " markdowns. " + finds.filter(f => !f.baseline).length + " new. " + notes.join(" "), "idle");
+  } catch (e) {
+    run.status = e.refused ? "blocked" : "failed";
+    run.reason = String(e.message || e).slice(0, 200);
+    if (e.refused) {
+      const count = Math.min(3, ((hold && hold.count) || 0) + 1);
+      await metaSet("lowesHold", { until: Date.now() + [6, 12, 24][count - 1] * 3600000, count });
+    }
+    await setProgress("Lowe's scan stopped. " + run.reason + (e.refused ? " It waits at least 6 hours before the next scheduled try." : ""), "blocked");
+    await notifyOnceBlocked(run.reason, "lowes");
+  } finally {
+    clearInterval(alive);
+    run.finishedAt = new Date().toISOString();
+    run.reason = run.reason || notes.join(" ");
+    run.findsCount = finds.filter(f => !f.baseline).length;
+    run.baselineFindsCount = finds.length - run.findsCount;
+    await dbPut("runs", run);
+    const t = tabId ? await chrome.tabs.get(tabId).catch(() => null) : null;
+    if (t && !t.active) await chrome.tabs.remove(tabId).catch(() => {});
+    await chrome.storage.local.remove(LOWES_TAB);
+    running = false;
+    if (finds.length) await announceFinds(finds, settings, { type: "lowes" });
+    await updateBadge();
+    launch(sendToSite(false));
+    launch(drainQueue());
+  }
+  return { ok: run.status === "finished", run };
+}
+const page0 = source => source.pages || 0;
+
+// While you shop lowes.com yourself, pages you open are read too.
+async function harvestLowes(page, sender) {
+  const scanning = (await chrome.storage.local.get(LOWES_TAB))[LOWES_TAB];
+  if (!sender || !sender.tab || sender.tab.id === scanning || !String(sender.url || "").startsWith(LOWES_ORIGIN + "/")) return { ok: false };
+  const read = readPage(page);
+  const prevMap = await stateMap();
+  const tracked = new Set((await metaGet("pennyLists", [])).filter(e => e.retailer === "lowes").map(e => e.id));
+  const rows = read.rows.filter(r => worthKeeping(r, tracked));
+  if (read.blocked || !rows.length) return { ok: true, saved: 0 };
+  const baseline = !Object.values(prevMap).some(r => r.store === rows[0].store);
+  const finds = await applyStoreRows(rows, "browse-" + new Date().toISOString().slice(0, 10), prevMap, {}, await feedbackMap(), baseline, { retailer: "lowes" });
+  const cents = finds.filter(f => stageOf(f) === "cent");
+  if (cents.length) await announceFinds(cents, { ...(await getSettings()), autoDownload: false }, { type: "lowes" });
+  await updateBadge();
+  return { ok: true, saved: rows.length };
+}
+
+// Sends current deals to your own PennyScope page, in the same browser.
+export async function siteExport() {
+  const cutoff = Date.now() - 14 * 86400000;
+  const names = await storeNames();
+  const rows = (await dbGetAll("state")).filter(r => r.status !== "AISLEBAY" && Date.parse(r.observedAt) > cutoff &&
+    (!["normal", "review", "unpriced"].includes(stageOf(r))));
+  scoreRows(rows, await feedbackMap());
+  rows.sort((a, b) => b.score - a.score);
+  const used = new Set(rows.map(r => r.store));
+  return { format: "pennyscope-export-v1", at: new Date().toISOString(),
+    stores: Object.fromEntries([...used].map(id => [id, names[id] || STORE_NAME[id] || id])),
+    lists: await metaGet("pennyLists", []),
+    rows: rows.slice(0, 6000).map(r => ({ r: r.retailer === "lowes" ? "lowes" : "homedepot", store: r.store, sku: r.sku, item: r.itemId || "", name: r.name, price: r.price, now: r.clearance,
+      last: r.lastClearance ?? null, stage: r.stage, stock: displayStock(r), aisle: exactAisle(r.aisle) ? r.aisle : "", at: r.observedAt, score: r.score, unit: r.unit || "", link: r.link || "" })) };
+}
+async function sendToSite(open) {
+  const { siteUrl } = await getSettings();
+  if (!siteUrl) return { ok: false, reason: "Add your PennyScope site address in Settings first." };
+  const tabs = await chrome.tabs.query({ url: siteUrl + "*" }).catch(() => []);
+  let tab = tabs.find(t => t.status === "complete" && !t.discarded) || tabs[0];
+  if (!tab && !open) return { ok: false, reason: "Site tab is not open." };
+  if (!tab) tab = await chrome.tabs.create({ url: siteUrl, active: true });
+  for (let i = 0; i < 40 && (await chrome.tabs.get(tab.id)).status !== "complete"; i++) await sleep(500);
+  try {
+    const payload = await siteExport();
+    const res = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: deliverInPage, args: [payload, new URL(siteUrl).origin] });
+    const out = (res[0] && res[0].result) || { ok: false, error: "No response from the site." };
+    return out.ok ? { ok: true, rows: payload.rows.length } : { ok: false, reason: out.error };
+  } catch (e) { return { ok: false, reason: "Allow access to the site in Settings, then try again." }; }
+}
+
 chrome.runtime.onInstalled.addListener(async () => {
+  if (!(await metaGet("pennyLists", null))) await metaSet("pennyLists", mergeLists([], STARTER).list);
   await scheduleAlarms();
   await updateBadge();
-  await setProgress("PennyTool v6 Monitor installed. Monitoring is scheduled. Open the dashboard to check settings.", "idle");
+  await setProgress("PennyScope scanner is installed and scheduled. Open the dashboard to check your stores.", "idle");
 });
 
 async function handleScheduled(type, trigger) {
+  if (type === "lowes") { await runLowes(trigger); return; }
   const ck = await loadCheckpoint();
   if (ck && ck.status === "blocked") {
     // Never overwrite a blocked checkpoint with a fresh run. That would
     // rescan completed stores and lose the resume point. The blocked
     // scan stays first in line until Cooper resumes or clears it.
-    await setProgress("Scheduled " + type + " scan held: a blocked " + ck.type +
-      " scan is waiting. Resume it or clear the checkpoint in the dashboard.", "blocked");
-    await notifyOnceBlocked("PennyTool has a blocked scan waiting. Resume it or clear the checkpoint in the dashboard.", "checkpoint-held");
+    const retry = (await getSettings()).autoResume ? resumeAt(ck) : null;
+    if (retry && Date.now() >= retry && await maybeResume(trigger)) return;
+    await setProgress("Scheduled " + type + " scan held: a blocked " + ck.type + " scan is waiting. " +
+      (retry ? "It retries by itself after " + new Date(retry).toLocaleString() + "." : "Resume it or clear the checkpoint in the dashboard."), "blocked");
+    if (!retry) await notifyOnceBlocked("PennyScope has a blocked scan waiting. Resume it or clear the checkpoint in the dashboard.", "checkpoint-held");
     return;
   }
   if (ck && ck.status !== "finished") {
@@ -1125,7 +1449,13 @@ chrome.alarms.onAlarm.addListener(async alarm => {
     if(!busy && reply.run) launch(startRun(reply.run.mode,"site",null,reply.run));
     return;
   }
-  const typeByAlarm = { "deep-sun": "deep", "deep-mon": "deep", "morning": "morning", "watch": "watch" };
+  if (alarm.name === "watchdog") {
+    // Chrome can stop an idle worker mid-scan. Pick the work up again.
+    if (running || preparing) return;
+    launch(maybeResume("watchdog").then(resumed => resumed ? null : drainQueue()));
+    return;
+  }
+  const typeByAlarm = { "deep-sun": "deep", "deep-mon": "deep", "morning": "morning", "watch": "watch", "clearance": "clearance", "lowes": "lowes" };
   const type = typeByAlarm[alarm.name];
   await scheduleAlarms();
   if (!type) return;
@@ -1166,9 +1496,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         launch(syncMac(!!msg.all));
         sendResponse({ ok:true, started:true });
       } else if (msg.action === "runNow") {
-        const type = ["deep", "morning", "watch","discovery"].includes(msg.type) ? msg.type : "watch";
+        const type = ["deep", "morning", "watch", "discovery", "clearance", "lowes"].includes(msg.type) ? msg.type : "watch";
         const ck = await loadCheckpoint();
-        if (ck && ck.status !== "finished" && !running) {
+        if (type === "lowes") {
+          launch(runLowes("manual"));
+          sendResponse({ ok: true, queued: running });
+        } else if (ck && ck.status !== "finished" && !running) {
           await setProgress("An unfinished " + ck.type + " scan checkpoint exists (" +
             ck.completedStores.length + "/" + ck.stores.length + " stores done). Resume it, or clear the checkpoint, before starting a " + type + " scan.", "blocked");
           sendResponse({ ok: false, reason: "checkpoint exists" });
@@ -1184,6 +1517,18 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         } else {
           sendResponse({ ok: false, reason: "no checkpoint" });
         }
+      } else if (msg.action === "lowesPage") {
+        sendResponse(await harvestLowes(msg.page, sender));
+      } else if (msg.action === "itemInfo") {
+        const lowes = msg.retailer === "lowes";
+        const rows = (await dbGetAll("state")).filter(r => (r.retailer === "lowes") === lowes && r.status !== "AISLEBAY" && (r.itemId === String(msg.id) || r.sku === String(msg.id)))
+          .sort((a, b) => String(b.observedAt).localeCompare(String(a.observedAt))).slice(0, 12);
+        const names = { ...STORE_NAME, ...(await storeNames()) };
+        const listed = (await metaGet("pennyLists", [])).find(e => (e.retailer === "lowes") === lowes && rows.some(r => r.sku === e.id));
+        sendResponse({ ok: true, listed: listed ? { day: listed.day, cents: listed.cents } : null,
+          rows: rows.map(r => ({ store: names[r.store] || r.store, stage: stageOf(r), price: r.price, clearance: r.clearance, pct: pctOff(r), stock: displayStock(r), aisle: exactAisle(r.aisle) ? r.aisle : "", at: r.observedAt })) });
+      } else if (msg.action === "sendToSite") {
+        sendResponse(await sendToSite(true));
       } else if (msg.action === "pause") {
         // Pause never opens a tab. It flags the existing Home Depot tabs.
         const tabs = await chrome.tabs.query({ url: "https://www.homedepot.com/*" });

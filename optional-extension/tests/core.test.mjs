@@ -148,7 +148,7 @@ test("schedule math: daily, weekly, watch slots", () => {
   const watch = nextWatch(DEFAULT_SETTINGS, wed);
   assert.equal(watch.getHours(), 21);
   const plan = schedulePlan(DEFAULT_SETTINGS, wed);
-  assert.deepEqual(plan.map(p => p.alarm), ["deep-sun", "deep-mon", "morning", "watch"]);
+  assert.deepEqual(plan.map(p => p.alarm), ["clearance", "lowes", "deep-sun", "deep-mon", "morning", "watch"]);
 });
 
 test("import parsing cleans dashes and dedupes", () => {

@@ -3,46 +3,56 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>PennyTool 6.3 · Discovery</title>
+<title>PennyScope Scanner</title>
 <link rel="stylesheet" href="dashboard.css">
 </head>
 <body>
 <header>
-  <h1>PennyTool 6.3 · Discovery</h1>
+  <h1>PennyScope Scanner</h1>
   <div id="status" class="status">Loading status...</div>
   <div id="meta" class="meta"></div>
   <div id="banner" class="banner" hidden></div>
-  <div class="actions">
-    <button id="discoverNow">Discover new SKUs</button>
-<button id="runWatch">Run watchlist now</button>
-    <button id="runMorning">Run morning scan now</button>
-    <button id="runDeep">Run deep scan now</button>
+  <div class="actions main">
+    <button id="runClearance" class="primary">Scan Home Depot clearance</button>
+    <button id="runLowes" class="primary">Scan Lowe's</button>
     <button id="pauseBtn">Pause</button>
     <button id="resumeBtn">Resume</button>
     <button id="clearCheckpointBtn" hidden>Clear checkpoint</button>
-    <button id="syncMacBtn">Sync recent results to MAC</button>
-    <button id="syncMacAllBtn">Sync all saved results</button>
-    <a href="https://mac-penny-intelligence-v8.coopdogg67.chatgpt.site/" target="_blank" rel="noreferrer">Open MAC website</a>
+    <details class="more"><summary>More scans and sync</summary><div class="actions">
+      <button id="runMorning">Morning scan</button>
+      <button id="runDeep">Deep scan, full catalog</button>
+      <button id="runWatch">Watchlist</button>
+      <button id="discoverNow">Discover new SKUs</button>
+      <button id="sendSiteBtn">Send deals to my site</button>
+      <button id="syncMacBtn">Sync recent to private MAC site</button>
+      <button id="syncMacAllBtn">Sync all to private MAC site</button>
+      <a href="https://mac-penny-intelligence-v8.coopdogg67.chatgpt.site/" target="_blank" rel="noreferrer">Open MAC site</a>
+    </div></details>
   </div>
   <div id="macSyncStatus" class="meta"></div>
-  <p class="note">Fingerprint is not register proof. Scan decides. Keep Chrome open and signed in to homedepot.com for scheduled scans.</p>
+  <p class="note">A signal is a reason to check, not a price at the register. Keep Chrome open and the computer awake for scheduled scans.</p>
 </header>
 
 <nav class="tabs">
-  <button data-view="today" class="tab active">Leads</button>
+  <button data-view="today" class="tab active">Deals</button>
+  <button data-view="penny" class="tab">Penny list</button>
   <button data-view="new" class="tab">Last scan</button>
   <button data-view="review" class="tab">Review</button>
   <button data-view="runs" class="tab">Runs</button>
-  <button data-view="import" class="tab">Import SKUs</button>
+  <button data-view="import" class="tab">Add items</button>
   <button data-view="settings" class="tab">Settings</button>
 </nav>
 
 <section id="filters" class="filters">
-  <label><input type="checkbox" id="fPenny"> Penny only</label>
+  <label>Retailer <select id="fRetailer"><option value="">Both</option><option value="homedepot">Home Depot</option><option value="lowes">Lowe's</option></select></label>
+  <label>Markdown <select id="fPct"><option value="25">25% or more</option><option value="50" selected>50% or more</option><option value="75">75% or more</option><option value="90">90% or more</option></select></label>
+  <label><input type="checkbox" id="fPenny"> Penny signals only</label>
+  <label><input type="checkbox" id="fStock"> On the shelf only</label>
   <label><input type="checkbox" id="fFifty"> $50+ under $2</label>
   <label><input type="checkbox" id="fFaucet"> Faucets</label>
   <label><input type="checkbox" id="fLight"> Lights</label>
   <label><input type="checkbox" id="fFresh"> Fresh 48h only</label>
+  <label>Sort <select id="fSort"><option value="best">Best first</option><option value="aisle">Aisle order</option></select></label>
   <label>Store <select id="fStore"><option value="">All stores</option></select></label>
   <label>Search <input id="fSearch" type="search" placeholder="SKU or name"></label>
   <button id="exportCsv">Export CSV</button>
@@ -60,7 +70,21 @@
   </section>
 
   <section id="importView" class="panel" hidden>
-    <h2>Import SKUs</h2>
+    <h2>Add a penny list</h2>
+    <p>Paste a list from a group, newsletter or page. Item numbers, names and dates are picked out. The next scans check every item at your stores first. Use lists for yourself and follow the terms of the site they come from.</p>
+    <textarea id="listText" rows="7" placeholder="SKU 1010-206-761 Moen faucet 12/30/2026"></textarea>
+    <div class="actions">
+      <label>Items are from <select id="listRetailer"><option value="homedepot">Home Depot, SKU numbers</option><option value="lowes">Lowe's, item numbers</option></select></label>
+      <button id="listBtn" class="primary">Add to penny list</button>
+    </div>
+    <div id="listResult" class="summary" role="status"></div>
+
+    <h2>Lowe's pages to scan</h2>
+    <p>Open any Lowe's clearance page with the filters you like, then paste its address. Your pages are read before the built-in searches.</p>
+    <div class="actions"><input id="lowesUrl" type="url" placeholder="https://www.lowes.com/pl/..." size="48"><button id="lowesUrlBtn">Add page</button></div>
+    <ul id="lowesSources" class="plain"></ul>
+
+    <h2>Import Home Depot SKUs</h2>
     <p>Paste SKUs, one per line, or sku,itemId per line. Dashes like 1014-896-259 auto-clean. Duplicates are removed and merged into the catalog permanently.</p>
     <p>Discovery rotates through seasonal and clearance searches. Only six or ten digit SKUs with exact nine digit Internet numbers can be priced. A product match alone is not a discount.</p>
     <textarea id="importText" rows="8" placeholder="Paste SKUs here"></textarea>
@@ -75,7 +99,7 @@
     <h2>Settings</h2>
     <form id="settingsForm">
       <fieldset>
-        <legend>Search area and discovery</legend>
+        <legend>Home Depot stores and discovery</legend>
 <label>Store selection <select name="areaMode"><option value="site">Saved MAC area</option><option value="zip">Local ZIP</option><option value="manual">Checked stores below</option></select></label>
 <label>Local ZIP <input name="zip" pattern="[0-9]{5}" maxlength="5"></label>
 <label>Local miles <select name="radius"><option>5</option><option>10</option><option>15</option><option>25</option><option>35</option><option>50</option><option>75</option><option>100</option></select></label>
@@ -90,7 +114,10 @@
         <div id="storeChecks" class="storeChecks"></div>
       </fieldset>
       <fieldset>
-        <legend>Schedules, local PC time. Set the PC clock to Eastern for the times below.</legend>
+        <legend>Automatic scans, in this computer's time</legend>
+        <label><input type="checkbox" name="clearanceEnabled"> Home Depot clearance scan every <input type="number" name="clearanceEveryHours" min="2" max="12" step="1"> hours</label>
+        <label><input type="checkbox" name="lowesEnabled"> Lowe's scan every <input type="number" name="lowesEveryHours" min="3" max="12" step="1"> hours</label>
+        <label><input type="checkbox" name="clearanceInDeep"> Include the full clearance list in morning and deep scans</label>
         <label><input type="checkbox" name="deepSunEnabled"> Sunday deep scan <input type="time" name="deepSunTime"></label>
         <label><input type="checkbox" name="deepMonEnabled"> Monday deep scan <input type="time" name="deepMonTime"></label>
         <label><input type="checkbox" name="morningEnabled"> Daily morning scan <input type="time" name="morningTime"></label>
@@ -101,9 +128,9 @@
           </select>
         </label>
         <label><input type="checkbox" name="watchEnabled"> Daytime watchlist scans</label>
-        <label>Watch start <input type="time" name="watchStart"></label>
-        <label>Watch end <input type="time" name="watchEnd"></label>
-        <label>Every hours <input type="number" name="watchEveryHours" min="1" max="12" step="1"></label>
+        <label>Daytime scans start <input type="time" name="watchStart"></label>
+        <label>Daytime scans end <input type="time" name="watchEnd"></label>
+        <label>Watchlist scan every, hours <input type="number" name="watchEveryHours" min="1" max="12" step="1"></label>
         <label>Watchlist cap SKUs <input type="number" name="watchCap" min="50" max="3000" step="50"></label>
       </fieldset>
       <fieldset>
@@ -121,10 +148,20 @@
         <label><input type="checkbox" name="deepAisleUnmapped"> Deep scan aisle/bay for unmapped SKUs, slower</label>
         <label><input type="checkbox" name="morningAisleUnmapped"> Morning aisle/bay for unmapped SKUs</label>
         <label><input type="checkbox" name="watchAisleUnmapped"> Watch aisle/bay for unmapped SKUs</label>
+        <label><input type="checkbox" name="autoResume"> After a block, wait 6 hours or more and try once by itself</label>
         <label><input type="checkbox" name="requireSignIn"> Stop if the Home Depot tab looks signed out</label>
       </fieldset>
       <fieldset>
-        <legend>Alerts and MAC website</legend>
+        <legend>Lowe's</legend>
+        <label>Store numbers to rotate through <input name="lowesStores" placeholder="1664, 1160" size="30"></label>
+        <p id="lowesNear">Leave empty to use the store already selected on lowes.com.</p>
+        <label>Pages per scan <input type="number" name="lowesPages" min="1" max="120" step="1"></label>
+        <label>Single-item checks per scan <input type="number" name="lowesChecks" min="0" max="100" step="1"></label>
+      </fieldset>
+      <fieldset>
+        <legend>Alerts and websites</legend>
+        <label>My PennyScope site <input name="siteUrl" type="url" placeholder="https://your-site.vercel.app" size="36"></label>
+        <p>Deals are handed to that page in this browser after each scan while it is open. Chrome asks you to allow the address once.</p>
         <label><input type="checkbox" name="macSync"> Automatically send recent scanner results to my private MAC website after scans</label>
         <p>Sync needs this Chrome profile signed in to MAC. Recent means the past 48 hours. Your Home Depot cookies stay in Chrome. An unfinished sync can be retried from the dashboard.</p>
         <label><input type="checkbox" name="notifications"> Notifications on genuinely new finds only</label>

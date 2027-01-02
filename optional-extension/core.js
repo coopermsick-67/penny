@@ -10,7 +10,7 @@
 //   Aisle and bay are never invented.
 // - Suspect online aggregate stock shows as Stock unknown.
 
-export const CSV_HEADER = "store,sku,itemId,name,price,clearance,status,penny,aisle,stockQty,pickupQty,availability,isInStock,isLimitedQuantity,flagPennyFingerprint,flag50PlusUnder2,flagDeep75,pctOff,stage,confidence,confidenceBand,confidenceReasons,stockSource,stockLocationId,rawPickupQty,deliveryFulfillable,pickupFulfillable,observedAt,source,aisleObservedAt,aisleSource,score,category,isNew,transition,feedback,locationLabel,registerEstimate";
+export const CSV_HEADER = "store,sku,itemId,name,price,clearance,status,penny,aisle,stockQty,pickupQty,availability,isInStock,isLimitedQuantity,flagPennyFingerprint,flag50PlusUnder2,flagDeep75,pctOff,stage,confidence,confidenceBand,confidenceReasons,stockSource,stockLocationId,rawPickupQty,deliveryFulfillable,pickupFulfillable,observedAt,source,aisleObservedAt,aisleSource,score,category,isNew,transition,feedback,locationLabel,registerEstimate,retailer,lastClearance,lastClearanceAt";
 
 export const DEFAULT_SETTINGS = {
   enabledStores: ["3844","3812","3832","3813","2323","3823","3821","3868","3814","2324","3822","3861","2306","3863","3857","3854","3855","3856","3843"],
@@ -38,7 +38,18 @@ export const DEFAULT_SETTINGS = {
   deepAisleUnmapped: true,
   morningAisleUnmapped: false,
   watchAisleUnmapped: false,
-  requireSignIn: true
+  requireSignIn: false,
+  clearanceEnabled: true,
+  clearanceEveryHours: 4,
+  clearanceInDeep: true,
+  lowesEnabled: true,
+  lowesEveryHours: 6,
+  lowesPages: 30,
+  lowesChecks: 25,
+  lowesStores: "",
+  autoResume: true,
+  siteUrl: "",
+  settingsVersion: 7
 };
 
 export function num(v) {
@@ -125,13 +136,21 @@ export function stageOf(row) {
   if (!row) return "normal";
   if (isReviewRow(row)) return "review";
   const price = num(row.price), clearance = num(row.clearance);
-  if (clearance === 0.01 || price === 0.01) return "cent";
-  if (row.penny && clearance == null) return "penny";
+  const cents = row.retailer === "lowes" && !row.unit ? 0.02 : 0.01;
+  if ((clearance > 0 && clearance <= cents) || (price > 0 && price <= cents)) return "cent";
   const status = String(row.status || "").toUpperCase();
-  if (status === "CLEARANCE" && clearance == null) return "price_gone";
+  if (status === "CLEARANCE" && clearance == null) {
+    // Live responses show many clearance items with no store price that are
+    // simply shipped from a warehouse. Two things separate a real lead: this
+    // store showed a markdown before and it is gone, or units are on its shelf.
+    if (num(row.lastClearance) != null) return "price_gone";
+    if (num(displayStock(row)) > 0) return "penny";
+    return "unpriced";
+  }
   if (price > 0 && clearance != null) {
     if (price >= 50 && clearance < 2) return "dollar";
-    const pct = 1 - clearance / price;
+    // Retail halves like $22.74 of $45.47 are 49.99 percent. Round first.
+    const pct = Math.round((1 - clearance / price) * 100) / 100;
     if (pct >= 0.9) return "90";
     if (pct >= 0.75) return "75";
     if (pct >= 0.5) return "50";
@@ -141,7 +160,7 @@ export function stageOf(row) {
   return "normal";
 }
 
-export const STAGE_RANK = { review: -1, normal: 0, clearance: 1, "25": 2, "50": 3, "75": 4, "90": 5, dollar: 6, price_gone: 7, penny: 8, cent: 9 };
+export const STAGE_RANK = { review: -1, normal: 0, unpriced: 1, clearance: 1, "25": 2, "50": 3, "75": 4, "90": 5, dollar: 6, price_gone: 7, penny: 8, cent: 9 };
 
 export function pctOff(row) {
   const price = num(row && row.price), clearance = num(row && row.clearance);
@@ -178,9 +197,19 @@ export function isHotRow(row) {
   return false;
 }
 
+// 2 cent amounts only mean removal at Lowe's.
+export function centText(row) {
+  const amount = [num(row && row.clearance), num(row && row.price)].filter(v => v > 0).sort((a, b) => a - b)[0];
+  return amount === 0.02 ? "2 cents" : "1 cent";
+}
+export function storeLabel(store, names = {}) {
+  const id = String(store || "");
+  return names[id] || (/^L\d{4}$/.test(id) ? "Lowe's " + id.slice(1) : "Store " + id);
+}
+
 export function hotReason(row) {
   const stage = stageOf(row);
-  if (stage === "cent") return "1 cent reported";
+  if (stage === "cent") return centText(row) + " reported";
   if (stage === "penny") return "penny fingerprint";
   if (stage === "price_gone") return "price gone";
   if (stage === "dollar") return "$50+ under $2";
@@ -199,6 +228,7 @@ export function classifyTransition(prev, curr) {
   const none = { isNew: false, type: "none", reason: "" };
   if (!curr || curr.status === "AISLEBAY") return none;
   if (isReviewRow(curr)) return { isNew: false, type: "review", reason: curr.reason || "Conflicting or invalid data. Review before acting." };
+  if (prev && num(curr.clearance) == null && num(curr.lastClearance) == null && num(prev.clearance) > 0) curr = { ...curr, lastClearance: prev.clearance };
   const currStage = stageOf(curr);
   const currPenny = currStage === "penny" || currStage === "cent";
   if (!prev) {
@@ -215,7 +245,7 @@ export function classifyTransition(prev, curr) {
   const prevStage = prev.stage || stageOf(prev);
   const prevPenny = prevStage === "penny" || prevStage === "cent";
   if (currStage === "cent" && prevStage !== "cent") {
-    return { isNew: true, type: "new_cent", reason: "1 cent now reported at this store, was " + prevStage };
+    return { isNew: true, type: "new_cent", reason: centText(curr) + " now reported at this store, was " + prevStage };
   }
   if (currPenny && !prevPenny) {
     return { isNew: true, type: currStage === "cent" ? "new_cent" : "new_penny_fingerprint", reason: "New penny signal at this store, was " + prevStage };
@@ -254,7 +284,7 @@ export function enteredClearance(prev, curr) {
   return (STAGE_RANK[stageOf(curr)] || 0) > (STAGE_RANK[prev.stage || stageOf(prev)] || 0);
 }
 
-const SCORE_BASE = { cent: 82, penny: 55, price_gone: 42, dollar: 48, "90": 38, "75": 28, "50": 18, "25": 10, clearance: 8, normal: 5, review: 0 };
+const SCORE_BASE = { cent: 82, penny: 50, price_gone: 52, dollar: 48, "90": 38, "75": 28, "50": 18, "25": 10, clearance: 8, unpriced: 6, normal: 5, review: 0 };
 
 export function scoreBand(score) {
   return score >= 80 ? "very likely" : score >= 65 ? "likely" : score >= 50 ? "possible" : score >= 35 ? "watch" : "low";
@@ -314,11 +344,12 @@ export function scoreRows(rows, feedbackByKey = {}, now = Date.now()) {
   for (const r of rows) {
     r.stage = stageOf(r);
     r.category = categoryOf(r.name);
-    (bySku[r.sku] = bySku[r.sku] || []).push(r);
+    const k = (r.retailer || "homedepot") + r.sku;
+    (bySku[k] = bySku[k] || []).push(r);
   }
   for (const r of rows) {
     let otherPenny = 0, otherFlagged = 0, otherNormal = 0;
-    for (const o of bySku[r.sku] || []) {
+    for (const o of bySku[(r.retailer || "homedepot") + r.sku] || []) {
       if (String(o.store) === String(r.store)) continue;
       if (!(Date.parse(o.observedAt) >= now-86400000) || Date.parse(o.observedAt)>now) continue;
       if (o.stage === "penny" || o.stage === "cent") otherPenny++;
@@ -349,9 +380,10 @@ export function registerEstimate(row, feedback = "", now = Date.now()) {
   const ageH = Number.isFinite(seen) ? (now - seen) / 3600000 : null;
   if (stage === "review") return "Review required, sources conflict or data invalid";
   if (ageH != null && ageH > 24) return "Register price unknown, saved evidence over 24 hours old";
-  if (stage === "cent") return "1 cent reported, register not verified";
-  if (stage === "penny") return "Possible penny item, clearance price missing, scan decides";
-  if (stage === "price_gone") return "Clearance price gone, register price unknown";
+  if (stage === "cent") return centText(row) + " reported, register not verified";
+  if (stage === "penny") return "Possible penny item, on the shelf with no clearance price, scan decides";
+  if (stage === "unpriced") return "On clearance with no price at this store and none on the shelf";
+  if (stage === "price_gone") return "Clearance price gone" + (num(row.lastClearance) != null ? ", last seen $" + num(row.lastClearance).toFixed(2) : "") + ", register price unknown";
   const clearance = num(row.clearance), price = num(row.price);
   if (clearance != null) return "$" + clearance.toFixed(2) + " clearance listed, register may differ";
   if (price != null) return "$" + price.toFixed(2) + " listed";
@@ -407,7 +439,8 @@ export function rowsToCsv(rows, feedbackByKey = {}) {
       r.deliveryFulfillable ? "true" : "false", r.pickupFulfillable ? "true" : "false",
       r.observedAt || "", r.source || "", r.aisleObservedAt || "", r.aisleSource || "",
       r.score, r.category || "", r.isNew ? "true" : "false", r.transition || "",
-      r.feedback || "", locationLabel(r), registerEstimate(r, r.feedback || "")
+      r.feedback || "", locationLabel(r), registerEstimate(r, r.feedback || ""),
+      r.retailer || "homedepot", r.lastClearance ?? "", r.lastClearanceAt || ""
     ].map(csvCell).join(","));
   }
   return lines.join("\n") + "\n";
@@ -418,12 +451,12 @@ export function notificationSummary(finds, storeName = {}, opts = {}) {
   const byStore = {};
   for (const f of finds) byStore[f.store] = (byStore[f.store] || 0) + 1;
   const topStores = Object.entries(byStore).sort((a, b) => b[1] - a[1]).slice(0, 3)
-    .map(([store, n]) => (storeName[store] || ("Store " + store)) + " " + n).join(", ");
+    .map(([store, n]) => storeLabel(store, storeName) + " " + n).join(", ");
   const top = [...finds].sort((a, b) => (b.score || 0) - (a.score || 0) || (num(b.price) || 0) - (num(a.price) || 0))[0];
   return {
-    title: finds.length + (finds.every(f=>stageOf(f)==="cent") ? " new one-cent listing" : " new clearance or penny lead") + (finds.length===1?"":"s"),
+    title: finds.length + (finds.every(f=>stageOf(f)==="cent") ? " new penny listing" : " new clearance or penny lead") + (finds.length===1?"":"s"),
     message: (opts.staleDays ? "Baseline was " + opts.staleDays + " days old, some finds may not be fresh. " : "") + topStores + ". Top: " + (top.name || ("SKU " + top.sku)) + " at " +
-      (storeName[top.store] || ("Store " + top.store)) + ", " + locationLabel(top) +
+      storeLabel(top.store, storeName) + ", " + locationLabel(top) +
       ", score " + (top.score ?? "") + "/100. Scan decides."
   };
 }
@@ -474,11 +507,32 @@ export function nextWatch(settings, now = new Date()) {
 
 export function schedulePlan(settings, now = new Date()) {
   const plan = [];
+  // Sweeps run a few minutes off the watch slots so they queue less often.
+  const spaced = (hours, shift) => new Date(nextWatch({ ...settings, watchEveryHours: hours }, new Date(now.getTime() - shift * 60000)).getTime() + shift * 60000);
+  if (settings.clearanceEnabled) plan.push({ alarm: "clearance", type: "clearance", when: spaced(settings.clearanceEveryHours, 20) });
+  if (settings.lowesEnabled) plan.push({ alarm: "lowes", type: "lowes", when: spaced(settings.lowesEveryHours, 40) });
   if (settings.deepSunEnabled) plan.push({ alarm: "deep-sun", type: "deep", when: nextWeekly(0, settings.deepSunTime, now) });
   if (settings.deepMonEnabled) plan.push({ alarm: "deep-mon", type: "deep", when: nextWeekly(1, settings.deepMonTime, now) });
   if (settings.morningEnabled) plan.push({ alarm: "morning", type: "morning", when: nextDaily(settings.morningTime, now) });
   if (settings.watchEnabled) plan.push({ alarm: "watch", type: "watch", when: nextWatch(settings, now) });
   return plan;
+}
+
+export function cleanSiteUrl(value) {
+  try {
+    const u = new URL(String(value || "").trim());
+    const local = ["localhost", "127.0.0.1"].includes(u.hostname);
+    return (u.protocol === "https:" || (u.protocol === "http:" && local)) && !u.username && !u.password ? u.origin + "/" : "";
+  } catch { return ""; }
+}
+
+// After a block the scanner waits, then tries once. Each new block waits
+// longer. Nothing works around the block itself.
+export function resumeAt(ck) {
+  if (!ck || ck.status !== "blocked") return null;
+  const at = Number(ck.blockedAt) || Date.parse(ck.updatedAt || "");
+  const hours = [6, 12, 24][Math.min(2, Math.max(0, (ck.blockCount || 1) - 1))];
+  return Number.isFinite(at) ? at + hours * 3600000 : null;
 }
 
 const TIME_RE = /^([01]?\d|2[0-3]):[0-5]\d$/;
@@ -506,11 +560,20 @@ export function sanitizeSettings(raw, validStoreIds = null) {
   if (!/^\d{5}$/.test(s.zip)) s.zip="45150";
   if (![5,10,15,25,35,50,75,100].includes(s.radius)) s.radius=50;
   s.topics=String(s.topics||"").slice(0,800);
+  // Prices load without an account, so a signed-out tab no longer has to stop a scan.
+  if (raw && !(raw.settingsVersion >= 7)) s.requireSignIn = false;
+  s.settingsVersion = 7;
+  s.clearanceEveryHours = clampInt(s.clearanceEveryHours, 2, 12, 4);
+  s.lowesEveryHours = clampInt(s.lowesEveryHours, 3, 12, 6);
+  s.lowesPages = clampInt(s.lowesPages, 1, 120, 30);
+  s.lowesChecks = clampInt(s.lowesChecks, 0, 100, 25);
+  s.lowesStores = [...new Set(String(s.lowesStores || "").match(/\b\d{1,4}\b/g) || [])].filter(x => Number(x) > 0).map(x => x.padStart(4, "0")).slice(0, 12).join(", ");
+  s.siteUrl = cleanSiteUrl(s.siteUrl);
   s.discovery=!!s.discovery; s.remoteScans=!!s.remoteScans;
   if (s.morningScope !== "hot") s.morningScope = "full";
   for (const key of ["notifications", "autoDownload", "macSync", "deepSunEnabled", "deepMonEnabled",
     "morningEnabled", "watchEnabled", "deepAisleUnmapped", "morningAisleUnmapped",
-    "watchAisleUnmapped", "requireSignIn"]) s[key] = !!s[key];
+    "watchAisleUnmapped", "requireSignIn", "clearanceEnabled", "clearanceInDeep", "lowesEnabled", "autoResume"]) s[key] = !!s[key];
   const stores = Array.isArray(s.enabledStores) ? s.enabledStores.map(String) : [];
   s.enabledStores = [...new Set(validStoreIds ? stores.filter(id => validStoreIds.includes(id)) : stores)];
   delete s.radiusPreset;
@@ -532,8 +595,8 @@ export function staleBaselineDays(lastFinishedAt, now = Date.now(), thresholdDay
   return days >= thresholdDays ? days : null;
 }
 
-const ALARM_TYPE = { "deep-sun": "deep", "deep-mon": "deep", morning: "morning", watch: "watch" };
-const TYPE_PRIORITY = { deep: 0, morning: 1, discovery: 2, watch: 3 };
+const ALARM_TYPE = { "deep-sun": "deep", "deep-mon": "deep", morning: "morning", watch: "watch", clearance: "clearance", lowes: "lowes" };
+const TYPE_PRIORITY = { deep: 0, morning: 1, clearance: 2, lowes: 3, discovery: 4, watch: 5 };
 
 // Alarms that came due while Chrome was closed. Deep wins over morning
 // wins over watch, so one catch-up run covers the missed window.
