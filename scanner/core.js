@@ -138,6 +138,9 @@ export function stageOf(row) {
     if (num(displayStock(row)) > 0) return "penny";
     return "unpriced";
   }
+  // Full price again after a deep markdown. Shoppers find pulled items like
+  // this, and it also happens when the last one is sold.
+  if (price > 0 && clearance == null && num(row.lastClearance) != null && num(row.lastClearance) <= price * 0.505) return "left_list";
   if (price > 0 && clearance != null) {
     if (price >= 50 && clearance < 2) return "dollar";
     // Retail halves like $22.74 of $45.47 are 49.99 percent. Round first.
@@ -151,7 +154,7 @@ export function stageOf(row) {
   return "normal";
 }
 
-export const STAGE_RANK = { review: -1, normal: 0, unpriced: 1, clearance: 1, "25": 2, "50": 3, "75": 4, "90": 5, dollar: 6, price_gone: 7, penny: 8, cent: 9 };
+export const STAGE_RANK = { review: -1, normal: 0, unpriced: 1, clearance: 1, "25": 2, "50": 3, "75": 4, "90": 5, dollar: 6, left_list: 6, price_gone: 7, penny: 8, cent: 9 };
 
 export function pctOff(row) {
   const price = num(row && row.price), clearance = num(row && row.clearance);
@@ -172,13 +175,13 @@ export function isFiftyPlusUnder2(row) {
 
 export function isFlagged(row) {
   const stage = stageOf(row);
-  return ["cent", "penny", "price_gone", "dollar", "90", "75"].includes(stage);
+  return ["cent", "penny", "price_gone", "left_list", "dollar", "90", "75"].includes(stage);
 }
 
 export function isHotRow(row) {
   if (!row || isReviewRow(row)) return false;
   const stage = stageOf(row);
-  if (["cent", "penny", "price_gone", "dollar", "90", "75"].includes(stage)) return true;
+  if (["cent", "penny", "price_gone", "left_list", "dollar", "90", "75"].includes(stage)) return true;
   const ending = clearanceEnding(row);
   if (ending === 2 || ending === 3) return true;
   if (isFiftyPlusUnder2(row)) return true;
@@ -203,6 +206,7 @@ export function hotReason(row) {
   if (stage === "cent") return centText(row) + " reported";
   if (stage === "penny") return "penny fingerprint";
   if (stage === "price_gone") return "price gone";
+  if (stage === "left_list") return "left the clearance list";
   if (stage === "dollar") return "$50+ under $2";
   if (stage === "90" || stage === "75") return stage + "% clearance stage";
   const ending = clearanceEnding(row);
@@ -244,6 +248,9 @@ export function classifyTransition(prev, curr) {
   if (currStage === "price_gone" && prevStage !== "price_gone" && !prevPenny) {
     return { isNew: true, type: "price_gone", reason: "Clearance price disappeared at this store" };
   }
+  if (currStage === "left_list" && !["left_list", "price_gone"].includes(prevStage) && !prevPenny && !["out_of_stock", "unavailable"].includes(curr.availability)) {
+    return { isNew: true, type: "left_list", reason: "Left this store's clearance list. Last seen at $" + num(curr.lastClearance).toFixed(2) + ", " + Math.round((1 - num(curr.lastClearance) / num(curr.price)) * 100) + "% off" };
+  }
   if (isFiftyPlusUnder2(curr) && !isFiftyPlusUnder2(prev)) {
     return { isNew: true, type: "fifty_plus_under2", reason: "$50+ retail dropped under $2 at this store" };
   }
@@ -275,7 +282,7 @@ export function enteredClearance(prev, curr) {
   return (STAGE_RANK[stageOf(curr)] || 0) > (STAGE_RANK[prev.stage || stageOf(prev)] || 0);
 }
 
-const SCORE_BASE = { cent: 82, penny: 50, price_gone: 52, dollar: 48, "90": 38, "75": 28, "50": 18, "25": 10, clearance: 8, unpriced: 6, normal: 5, review: 0 };
+const SCORE_BASE = { cent: 82, penny: 50, price_gone: 52, left_list: 40, dollar: 48, "90": 38, "75": 28, "50": 18, "25": 10, clearance: 8, unpriced: 6, normal: 5, review: 0 };
 
 export function scoreBand(score) {
   return score >= 80 ? "very likely" : score >= 65 ? "likely" : score >= 50 ? "possible" : score >= 35 ? "watch" : "low";
@@ -375,6 +382,7 @@ export function registerEstimate(row, feedback = "", now = Date.now()) {
   if (stage === "penny") return "Possible penny item, on the shelf with no clearance price, scan decides";
   if (stage === "unpriced") return "On clearance with no price at this store and none on the shelf";
   if (stage === "price_gone") return "Clearance price gone" + (num(row.lastClearance) != null ? ", last seen $" + num(row.lastClearance).toFixed(2) : "") + ", register price unknown";
+  if (stage === "left_list") return "Off the clearance list, last $" + num(row.lastClearance).toFixed(2) + ", register price unknown";
   const clearance = num(row.clearance), price = num(row.price);
   if (clearance != null) return "$" + clearance.toFixed(2) + " clearance listed, register may differ";
   if (price != null) return "$" + price.toFixed(2) + " listed";

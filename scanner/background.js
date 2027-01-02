@@ -18,6 +18,7 @@ import { SWEEP_QUERY, PAGE_SIZE, SPLIT_ABOVE, navFor, sweepPlan, collectSweep, s
 import { DEFAULT_SOURCES, DEEP_SOURCES, cleanSource, pageUrl, searchUrl, readPage, worthKeeping, isLowesStore, lowesStoreKey, LOWES_ORIGIN } from "./lowes.js";
 import { schedulePlan, entryOf, missedScans, scansIn, SCAN_TYPES, ALARM } from "./schedule.js";
 import { STARTER, mergeLists, activeEntries } from "./lists.js";
+import { addMark, addClues, huntSkus } from "./penny.js";
 import { sweepInPage, readLowesPage, chooseLowesStore, deliverInPage } from "./inpage.js";
 import { dbGetAll, dbPut, dbPutMany, dbPutManyMulti, dbDelete, dbDeleteMany, metaGet, metaSet, stateMap, feedbackMap } from "./db.js";
 
@@ -610,7 +611,7 @@ async function loadHot() {
 }
 
 function hotPriority(row) {
-  const rank = { cent: 90, penny: 80, price_gone: 70, dollar: 65, "90": 60, "75": 50 };
+  const rank = { cent: 90, penny: 80, price_gone: 70, left_list: 66, dollar: 65, "90": 60, "75": 50 };
   let p = rank[stageOf(row)] || 30;
   p += Math.min(20, Math.floor((num(row.price) || 0) / 25));
   const cat = categoryOf(row.name);
@@ -667,6 +668,7 @@ async function applyStoreRows(rows, runId, prevMap, hot, feedback, baselineStore
       aisleObservedAt: row.aisleObservedAt || (prev && prev.aisleObservedAt) || "",
       aisleSource: row.aisleSource || (prev && prev.aisleSource) || "",
       stage: stageOf(row),
+      marks: addMark(prev, row),
       category: categoryOf(row.name || (prev && prev.name)),
       firstSeenAt: (prev && prev.firstSeenAt) || row.observedAt || nowIso,
       lastSeenAt: row.observedAt || nowIso,
@@ -949,15 +951,17 @@ async function executeRun(type,trigger,resumeCk,request) {
     const lookupCap = ck.type==="discovery"?Math.min(60,settings.morningLookupCap):ck.type === "deep" ? settings.deepLookupCap :
       ck.type === "morning" ? settings.morningLookupCap : settings.watchLookupCap;
     const prevMapEarly = await stateMap();
-    if (!ck.lookupDone && ck.type !== "clearance") {
+    if (!ck.lookupDone && (ck.type !== "clearance" || reported.some(k => !mapped[k]))) {
       const prioritySkus = new Set([...reported, ...Object.keys(hot)]);
       for (const r of Object.values(prevMapEarly)) {
         if (exactAisle(r.aisle)) prioritySkus.add(r.sku);
       }
-      const learn=settings.discovery && ck.type!=="watch";
+      // The quick scan only looks up reported items it has never found before.
+      const quick = ck.type === "clearance";
+      const learn=settings.discovery && ck.type!=="watch" && !quick;
       const queries=discoveryQueries({cap:learn?lookupCap:0,cursor:await metaGet("topicOffset",0),
         custom:settings.topics.split(/[,\n]/).map(x=>x.trim()).filter(x=>/[a-z]/i.test(x)).slice(0,20),pending:plan?.pending||[]});
-      const lookup=await lookupUnmapped(tab.id,skus,mapped,lookupCap,ck.stores[0],prioritySkus,queries.keywords,learn);
+      const lookup=await lookupUnmapped(tab.id,quick?reported:skus,mapped,quick?60:lookupCap,ck.stores[0],prioritySkus,queries.keywords,learn);
       if(learn&&!lookup.blocked&&!lookup.degraded) await metaSet("topicOffset",queries.next);
       const learned=(lookup.learned||[]).filter(r=>!blocked.has(r.sku));
       ck.discovered=(ck.discovered||0)+learned.filter(r=>!catalog.includes(r.sku)).length;
@@ -1029,7 +1033,9 @@ async function executeRun(type,trigger,resumeCk,request) {
             // Everything deep enough to drive for gets a direct price check with its aisle.
             const strong = sweep.rows.filter(r => mapped[r.sku] && (isHotRow(r) || (pctOff(r) ?? 0) >= 50))
               .sort((a, b) => (pctOff(b) ?? 0) - (pctOff(a) ?? 0)).slice(0, 120).map(r => r.sku);
-            wanted = [...new Set([...left.keys(), ...strong, ...skus.filter(k => !seen.has(k))])];
+            // Items that already vanished here, or look pulled at another store, are followed until the trail goes cold.
+            const hunt = huntSkus(Object.values(prevMap), store, { skip: seen, feedback }).filter(k => mapped[k]);
+            wanted = [...new Set([...left.keys(), ...hunt, ...strong, ...skus.filter(k => !seen.has(k))])];
           }
         }
         expectedPriced = wanted.filter(s => mapped[s]).length;
@@ -1449,16 +1455,20 @@ export async function siteExport() {
   const names = await storeNames();
   const rows = (await dbGetAll("state")).filter(r => r.status !== "AISLEBAY" && Date.parse(r.observedAt) > cutoff &&
     (!["normal", "review", "unpriced"].includes(stageOf(r))));
-  scoreRows(rows, await feedbackMap());
-  rows.sort((a, b) => b.score - a.score);
+  const feedback = await feedbackMap(), lists = await metaGet("pennyLists", []);
+  scoreRows(rows, feedback);
+  addClues(rows, { lists, feedback });
+  rows.sort((a, b) => Math.max(b.score, b.clue) - Math.max(a.score, a.clue));
   const used = new Set(rows.map(r => r.store));
   return { format: "pennyscope-export-v1", at: new Date().toISOString(),
     stores: Object.fromEntries([...used].map(id => [id, names[id] || STORE_NAME[id] || id])),
-    lists: await metaGet("pennyLists", []),
+    lists,
     rows: rows.slice(0, 6000).map(r => ({ r: r.retailer === "lowes" ? "lowes" : "homedepot", store: r.store, sku: r.sku, item: r.itemId || "", name: r.name, price: r.price, now: r.clearance,
-      last: r.lastClearance ?? null, stage: r.stage, stock: displayStock(r), aisle: exactAisle(r.aisle) ? r.aisle : "", at: r.observedAt, score: r.score, unit: r.unit || "", link: r.link || "" })) };
+      last: r.lastClearance ?? null, stage: r.stage, stock: displayStock(r), aisle: exactAisle(r.aisle) ? r.aisle : "", at: r.observedAt, score: r.score, clue: r.clue, why: r.clues.join(", "), unit: r.unit || "", link: r.link || "" })) };
 }
 async function sendToSite(open) {
+  // The desktop program publishes the owner's own phone page instead.
+  if (globalThis.pennyscopeApp) return globalThis.pennyscopeApp.call("phonePublish", await siteExport());
   const { siteUrl } = await getSettings();
   if (!siteUrl) return { ok: false, reason: "Add your PennyScope site address in Settings first." };
   const tabs = await chrome.tabs.query({ url: siteUrl + "*" }).catch(() => []);

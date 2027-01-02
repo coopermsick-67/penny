@@ -1,0 +1,46 @@
+// A stand-in for the parts of Vercel the phone page uses, following the
+// published API description. Nothing in the tests contacts Vercel.
+// Self-contained: the desktop test also sends this function into the program.
+export function standInVercel(createHash) {
+  const v = { files: {}, sites: {}, deploys: 0, key: "vcp_test_key_0123456789abcdef", uploads: 0, down: false, protect: false, forget: false, seen: [] };
+  const reply = (status, body, type = "application/json") => new Response(type === "application/json" ? JSON.stringify(body) : body, { status, headers: { "content-type": type } });
+  const no = (status, code, message, extra) => reply(status, { error: { code, message, ...extra } });
+  v.sites["pennies.vercel.app"] = { project: "prj_1", files: { "index.html": '<meta name="application-name" content="PennyScope">old' } };
+  v.sites["other.vercel.app"] = { project: "prj_2", files: { "index.html": "<title>My bakery</title>" } };
+  v.fetch = async (url, o = {}) => {
+    const u = new URL(url), method = o.method || "GET", body = o.body == null ? Buffer.alloc(0) : Buffer.from(o.body);
+    const h = Object.fromEntries(Object.entries(o.headers || {}).map(([k, x]) => [k.toLowerCase(), x]));
+    if (v.down) throw Error("net::ERR_INTERNET_DISCONNECTED");
+    if (u.hostname !== "api.vercel.com") {
+      v.seen.push(u.href);
+      if (h.authorization) throw Error("the key must only go to api.vercel.com");
+      const site = v.sites[u.hostname];
+      if (!site) throw Error("net::ERR_NAME_NOT_RESOLVED");
+      if (v.protect) return reply(401, "log in", "text/html");
+      const f = site.files[u.pathname.slice(1) || "index.html"];
+      return f == null ? reply(404, "missing", "text/plain") : reply(200, f, "text/plain");
+    }
+    if (h.authorization !== "Bearer " + v.key) return no(403, "forbidden", "Not authorized", { invalidToken: true });
+    const p = u.pathname;
+    if (p === "/v2/teams") return no(403, "forbidden", "This key is limited to one project");
+    if (p.startsWith("/v4/aliases/")) { const s = v.sites[p.split("/")[3]]; return s ? reply(200, { alias: p.split("/")[3], projectId: s.project }) : no(404, "not_found", "The alias was not found."); }
+    if (p.startsWith("/v9/projects/")) { const id = p.split("/")[3]; return reply(200, { id, name: "pennies", targets: { production: { alias: Object.keys(v.sites).filter(k => v.sites[k].project === id) } } }); }
+    if (p === "/v10/projects") return reply(200, { projects: [] });
+    if (p === "/v2/files" && method === "POST") {
+      const sha = createHash("sha1").update(body).digest("hex");
+      if (sha !== h["x-vercel-digest"] || String(body.length) !== h["x-now-size"]) return no(400, "bad_request", "Digest is not valid");
+      v.files[sha] = body; v.uploads++; return reply(200, "", "text/plain");
+    }
+    if (p === "/v13/deployments" && method === "POST") {
+      const d = JSON.parse(body.toString());
+      if (v.forget) { v.files = {}; v.forget = false; }
+      if (d.target !== "production" || !d.name || d.files.some(f => !v.files[f.sha])) return no(400, "missing_files", "Missing files");
+      v.deploys++;
+      for (const s of Object.values(v.sites)) if (s.project === d.project) s.files = Object.fromEntries(d.files.map(f => [f.file, v.files[f.sha].toString("utf8")]));
+      return reply(200, { id: "dpl_" + v.deploys, readyState: "QUEUED" });
+    }
+    if (p.startsWith("/v13/deployments/dpl_")) return reply(200, { id: p.split("/")[3], readyState: "READY" });
+    return no(404, "not_found", "Not found");
+  };
+  return v;
+}

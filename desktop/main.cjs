@@ -1,9 +1,10 @@
 // PennyScope desktop. Hosts the interface and the scanner engine in one program.
 // The engine opens ordinary homedepot.com and lowes.com pages in hidden windows
 // on this computer, using this computer's own connection.
-const { app, BrowserWindow, ipcMain, protocol, session, shell, Tray, Menu, Notification, nativeImage, net } = require("electron");
+const { app, BrowserWindow, ipcMain, protocol, session, shell, Tray, Menu, Notification, nativeImage, net, safeStorage } = require("electron");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
+const { createPhone } = require("./phone.cjs");
 
 const ORIGIN = "pennyscope://app";
 const RETAIL = "persist:retail";
@@ -21,6 +22,7 @@ protocol.registerSchemesAsPrivileged([{ scheme: "pennyscope", privileges: { stan
 if (!app.requestSingleInstanceLock()) app.quit();
 app.setAppUserModelId("PennyScope");
 
+let phone = null; // set up once the program is ready
 let ui = null, engine = null, tray = null, quitting = false;
 const tabs = new Map(); // id -> BrowserWindow showing a retailer page
 
@@ -130,6 +132,11 @@ const api = {
     n.show();
   },
   badge: text => { const n = Number(text) || 0; app.setBadgeCount(n); if (tray) tray.setToolTip(n ? "PennyScope: " + n + " new finds" : "PennyScope"); },
+  phoneStatus: () => phone.status(),
+  phoneConnect: setup => phone.connect(setup),
+  phoneUpdate: payload => phone.update(payload),
+  phonePublish: payload => phone.publish(payload),
+  phoneOff: () => phone.disconnect(),
   openMain: () => showMain(),
   getAutoStart: () => app.getLoginItemSettings().openAtLogin,
   setAutoStart: on => { app.setLoginItemSettings({ openAtLogin: !!on, args: ["--hidden"] }); return app.getLoginItemSettings().openAtLogin; }
@@ -143,6 +150,10 @@ app.whenReady().then(() => {
   serve();
   for (const s of [session.defaultSession, session.fromPartition(RETAIL)]) s.setPermissionRequestHandler((wc, permission, done) => done(s === session.defaultSession && ["media", "clipboard-sanitized-write"].includes(permission)));
   session.defaultSession.on("will-download", (e, item) => { if (engine && e && item.getURL().startsWith("blob:") && item.getFilename().startsWith("penny_new_")) item.setSavePath(path.join(app.getPath("downloads"), item.getFilename())); });
+  // Windows keeps the Vercel key encrypted for this user. Linux may have no key store.
+  if (process.platform === "linux" && !safeStorage.isEncryptionAvailable()) safeStorage.setUsePlainTextEncryption(true);
+  phone = createPhone({ file: path.join(app.getPath("userData"), "phone.json"), folder: appFolder, config: path.join(root, "vercel.json"), version: app.getVersion(),
+    safe: safeStorage, fetch: (url, o) => net.fetch(url, o), ...(process.env.PENNYSCOPE_TEST ? { pace: { poll: 50, polls: 40, retry: 400, gap: 1500 } } : {}) });
   startEngine();
   try {
     tray = new Tray(nativeImage.createFromPath(icon).resize({ width: 18, height: 18 }));

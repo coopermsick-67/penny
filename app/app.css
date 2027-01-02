@@ -129,3 +129,8 @@ footer p{max-width:80ch}
   .tag b{font-size:1.85rem}
   .filters select{flex:1 1 9rem;width:9rem;min-width:0}
 }
+.clues{margin:.2rem 0;max-width:60ch}
+.why .score{margin-left:.75rem;font-weight:400;font-variant-numeric:tabular-nums}
+#phoneForm input{flex:1 1 16rem}#phoneForm .wide{margin:.6rem 0}
+#dialog ol{padding-left:1.25rem}#dialog li{margin:.3rem 0}
+#phoneForm .button{margin-bottom:.6rem}

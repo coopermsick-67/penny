@@ -98,7 +98,7 @@ export function activeEntries(list, retailer, now = Date.now(), days = 60) {
     .sort((a, b) => String(b.day || "").localeCompare(String(a.day || "")) || (b.addedAt || 0) - (a.addedAt || 0));
 }
 
-const RANK = { cent: 5, penny: 4, price_gone: 4, dollar: 3, "90": 3, "75": 2, "50": 1 };
+const RANK = { cent: 5, penny: 4, price_gone: 4, left_list: 3, dollar: 3, "90": 3, "75": 2, "50": 1 };
 // Joins reports with what your scans saw. Every entry says which it is.
 export function pennyBoard(list, rows, stageOf) {
   const board = new Map((list || []).map(e => [e.key, { ...e, reported: true, local: [] }]));

@@ -1,0 +1,58 @@
+// The automatic phone page without the program around it. Runs in plain Node.
+import { createRequire } from "node:module";
+import { createHash } from "node:crypto";
+import { mkdtempSync, readFileSync, existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import assert from "node:assert/strict";
+import { unlock } from "../../app/model.js";
+import { standInVercel } from "./vercel.mjs";
+const { createPhone } = createRequire(import.meta.url)("../phone.cjs");
+const root = fileURLToPath(new URL("../../", import.meta.url)), file = join(mkdtempSync(join(tmpdir(), "ps-phone-")), "phone.json");
+const safe = { encryptString: s => Buffer.from(s).reverse(), decryptString: b => Buffer.from(b).reverse().toString() };
+const v = standInVercel(createHash), host = "pennies.vercel.app", site = "https://" + host + "/";
+const make = () => createPhone({ file, folder: join(root, "app"), config: join(root, "vercel.json"), version: "1", safe, fetch: v.fetch, pace: { poll: 1, polls: 5, retry: 30, gap: 80 } });
+const deal = (sku, o = {}) => ({ r: "homedepot", store: "3844", sku, item: "", name: "Lamp " + sku, price: 80, now: 0.8, last: null, stage: "dollar", stock: 2, aisle: "", at: new Date().toISOString(), score: 5, clue: 40, why: "", unit: "", link: "", ...o });
+const load = (at, ...rows) => ({ format: "pennyscope-export-v1", at, stores: { 3844: "Milford" }, lists: [], rows });
+const online = async key => { const f = v.sites[host].files["deals.json"]; return f && unlock(JSON.parse(f), key); };
+const wait = async (fn, text) => { for (let i = 0; i < 200; i++) { if (await fn()) return; await new Promise(r => setTimeout(r, 10)); } throw Error("timed out: " + text); };
+const one = load("2027-01-02T10:00:00.000Z", deal("873577"));
+let phone = make();
+
+// Setup refuses what it should and changes nothing while doing so.
+const fails = (setup, text) => assert.rejects(phone.connect({ site, key: v.key, payload: one, ...setup }), text);
+await fails({ site: "http://pennies.vercel.app" }, /starting with https/);
+await fails({ site: "https://nowhere.vercel.app" }, /did not open/);
+await fails({ site: "https://other.vercel.app" }, /not PennyScope, so nothing was changed/);
+await fails({ key: "vcp_wrong_key_0123456789abcdef" }, /did not accept the key/);
+await fails({ key: "short" }, /does not look like/);
+await fails({ payload: load("2027-01-02T10:00:00.000Z") }, /Run a scan first/);
+v.protect = true; await fails({}, /Vercel Authentication/); v.protect = false;
+assert.equal(v.deploys, 0); assert.equal(existsSync(file), false); assert.equal(phone.status().on, false);
+
+const set = await phone.connect({ site, key: v.key, payload: one });
+const key = new URL(set.link).searchParams.get("k");
+assert.match(key, /^[\w-]{43}$/); assert.equal((await online(key)).rows[0].sku, "873577");
+assert(!v.sites[host].files["deals.json"].includes("873577"), "deals are locked"); await assert.rejects(online("A".repeat(43)));
+assert.match(v.sites[host].files["app.js"], /linkKey/); assert.equal(JSON.parse(v.sites[host].files["vercel.json"]).outputDirectory, ".");
+assert(!readFileSync(file, "utf8").includes(v.key), "the key is not stored in plain text"); assert(!JSON.stringify(set).includes(v.key));
+
+// The same deals are not sent twice. New ones wait for the gap, and only the newest go out.
+assert.equal(phone.publish({ ...one, at: "2027-01-02T10:05:00.000Z", rows: one.rows.map(r => ({ ...r, score: 9, clue: 50 })) }).same, true);
+const first = v.uploads;
+assert.equal(phone.publish(load("2027-01-02T11:00:00.000Z", deal("111111"))).waiting, true);
+phone.publish(load("2027-01-02T12:00:00.000Z", deal("222222")));
+await wait(() => v.deploys === 2 && !phone.status().busy, "second update");
+assert.equal((await online(key)).rows[0].sku, "222222"); assert.equal(v.uploads, first + 1, "only the deals file is uploaded again");
+
+// After a restart it carries on with the same link. Lost files and a lost connection repair themselves.
+phone = make(); assert.equal(phone.status().link, set.link);
+v.forget = true; assert.equal((await phone.update(load("2027-01-02T13:00:00.000Z", deal("333333")))).ok, true);
+v.down = true; assert.match((await phone.update(load("2027-01-02T14:00:00.000Z", deal("444444")))).reason, /could not be reached/); assert.match(phone.status().error, /reached/);
+v.down = false; await wait(async () => (await online(key)).rows[0].sku === "444444" && !phone.status().error, "retry");
+// A deleted key is reported and not retried.
+const good = v.key; v.key = "vcp_replaced_0123456789abcdefgh"; assert.match((await phone.update(load("2027-01-02T15:00:00.000Z", deal("555555")))).reason, /did not accept/);
+assert.equal(phone.status().waiting, false); v.key = good;
+assert.equal((await phone.disconnect()).removed, true); assert.equal(v.sites[host].files["deals.json"], undefined); assert(v.sites[host].files["index.html"]); assert.equal(existsSync(file), false);
+console.log("Phone page: setup checks, locked deals, updates, repair and turning off passed");

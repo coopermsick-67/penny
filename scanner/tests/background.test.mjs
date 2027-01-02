@@ -96,7 +96,7 @@ globalThis.chrome = {
     async remove(keys) { for (const k of [].concat(keys)) delete storageData[k]; }
   } },
   alarms: {
-    create(name, info) { alarms.set(name, { name, scheduledTime: info.when }); },
+    create(name, info) { alarms.set(name, { name, scheduledTime: info.when || Date.now() + (info.periodInMinutes || 1) * 60000 }); },
     async clear(name) { alarms.delete(name); },
     async getAll() { return [...alarms.values()]; },
     onAlarm: { addListener(fn) { listeners.alarm = fn; } }
@@ -285,7 +285,7 @@ async function until(fn, label) {
   throw new Error("timed out: " + label);
 }
 const latest = async (type, n) => until(async () => { const r = (await dbGetAll("runs")).filter(x => x.type === type); return r.length >= n && r[r.length - 1]; }, type + " run " + n);
-const idle = () => until(async () => !(await sendMessage({ action: "getStatus" })).running, "idle");
+const idle = () => until(async () => { const s = await sendMessage({ action: "getStatus" }); assert.ok(s.ok, s.reason); return !s.running; }, "idle");
 
 test("clearance sweep: quiet baseline, then a find when a marked-down item leaves the list", async () => {
   await idle();
@@ -333,6 +333,12 @@ test("clearance sweep: quiet baseline, then a find when a marked-down item leave
     blocked = "";
     await listeners.alarm({ name: "watchdog" });
     await until(() => storageData.pennytool_v6_checkpoint.status === "finished", "auto resume");
+    await idle();
+    // The item is no longer listed anywhere, yet every later scan still follows it.
+    assert.ok(askedFor.includes("977115"));
+    const { siteExport } = await import("../background.js");
+    const sent = (await siteExport()).rows.find(r => r.sku === "977115" && r.store === "3812");
+    assert.equal(sent.stage, "left_list"); assert.ok(sent.clue >= 50); assert.match(sent.why, /was 75% off, 4 still on the shelf/);
   } finally { chrome.scripting.executeScript = old; await idle(); }
 });
 

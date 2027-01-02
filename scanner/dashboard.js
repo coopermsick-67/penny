@@ -105,7 +105,7 @@ function baseRows() {
   }
   if (view === "review") return stateRows.filter(r => stageOf(r) === "review");
   const min = Number($("fPct").value) || 50;
-  return stateRows.filter(r => r.status !== "AISLEBAY" && (["cent", "penny", "price_gone", "dollar"].includes(r.stage) || (r.stage !== "review" && (pctOff(r) ?? 0) >= min)));
+  return stateRows.filter(r => r.status !== "AISLEBAY" && (["cent", "penny", "price_gone", "left_list", "dollar"].includes(r.stage) || (r.stage !== "review" && (pctOff(r) ?? 0) >= min)));
 }
 
 function applyFilters(rows) {
@@ -118,7 +118,7 @@ function applyFilters(rows) {
   const q = $("fSearch").value.trim().toLowerCase();
   return rows.filter(r => {
     const stage = r.stage || stageOf(r);
-    if (pennyOnly && !["penny", "cent", "price_gone"].includes(stage)) return false;
+    if (pennyOnly && !["penny", "cent", "price_gone", "left_list"].includes(stage)) return false;
     if (retailer && (r.retailer || "homedepot") !== retailer) return false;
     if (shelf && !(displayStock(r) > 0)) return false;
     if (fifty && !isFiftyPlusUnder2(r)) return false;
@@ -143,6 +143,7 @@ function cardHtml(r) {
   const pct = pctOff(r);
   const priceLine = stage === "penny" ? "Regular " + money(r.price) + ", no clearance price shown" :
     stage === "price_gone" ? "Regular " + money(r.price) + ", clearance price gone" + (num(r.lastClearance) != null ? " (was " + money(r.lastClearance) + ")" : "") :
+    stage === "left_list" ? "Regular " + money(r.price) + " again, off the clearance list (was " + money(r.lastClearance) + ")" :
     "Regular " + money(r.price) + ", now " + money(r.clearance) + (r.unit ? " per " + r.unit : "") + (pct ? ", " + pct + "% off" : "");
   const link = r.retailer === "lowes" ? (r.link || searchUrl(r.sku)) : r.itemId ? "https://www.homedepot.com/p/" + r.itemId : "https://www.homedepot.com/s/" + r.sku;
   const fb = r.feedback || "";
@@ -251,7 +252,7 @@ function renderPenny() {
   currentFiltered = board.flatMap(e => e.local);
   const local = board.filter(e => e.best >= 4).length;
   $("summary").textContent = board.length + " items. " + local + " show a penny signal at your stores. Reported means someone saw it somewhere, not that your store has it.";
-  const signal = { cent: "listed at a penny price", penny: "on the shelf with no clearance price", price_gone: "clearance price disappeared" };
+  const signal = { cent: "listed at a penny price", penny: "on the shelf with no clearance price", price_gone: "clearance price disappeared", left_list: "left the clearance list" };
   $("list").innerHTML = board.slice(0, 400).map(e => '<article class="card"><div class="cardTop"><span class="badge' + (e.best >= 4 ? "" : " stage") + '">' +
     (e.best >= 4 ? "SIGNAL AT YOUR STORE" : e.local.length ? "CHECKED" : "NOT CHECKED YET") + "</span><span>" + esc(RETAILERS[e.retailer]) + "</span>" +
     (e.reported ? "<span>Reported " + esc(e.day || "without a date") + "</span>" : "<span>Found by your scans</span>") + "</div>" +

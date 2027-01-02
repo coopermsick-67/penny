@@ -17,6 +17,8 @@
 * A desktop program with the scanner inside, a tray icon, alerts and a schedule.
 * A schedule you set yourself: any scan, on any days, every few hours or at exact times. Standard is both stores every 6 hours and a deep scan on Sunday at 10 PM.
 * A deep Lowe's scan: every chosen store, 48 clearance searches instead of 16 and up to 80 pages a store. It keeps its place when it is interrupted. One button runs it after the Home Depot deep scan.
+* An automatic phone page. After each scan the program publishes the deals to the owner's own Vercel project, locked with a key that only the owner's private link carries. The Vercel key is kept encrypted on the computer and is only sent to api.vercel.com.
+* A penny hunt for Home Depot. Markdown history is kept per store. An item whose price vanishes, or that returns to full price after a deep markdown, is followed on every scan for up to 45 days and checked at every store in the area. Each lead shows its clues and a score. The score is a ranking, not a probability.
 * A public web page with deals, penny list, item check, trip list and store finder. Deals reach it by QR code, link or file.
 
 ## Older site
@@ -28,6 +30,8 @@
 
 ## Open
 
+* The phone page was tested against a stand-in that follows Vercel's published API description, not against Vercel itself.
+* Public Home Depot penny lists (PennyCentral, Scouter, PennyLoot, Paydirt, Penny Pinchin' Mom) forbid automated collection, so reports are pasted in by hand. What a pulled item looks like online comes from shoppers' guides, which disagree with each other.
 * **This repository is public**, while its README says the scanner history inside must stay private.
 * Lowe's page fields come from public write-ups and have not been checked against a live page. Lowe's refused the machine this was built on.
 * Selecting a Lowe's store automatically is also unproven. If it fails, pick the store in the Lowe's window.

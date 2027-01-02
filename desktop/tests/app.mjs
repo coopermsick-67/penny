@@ -7,12 +7,14 @@ import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
+import { standInVercel } from "./vercel.mjs";
+import { unlock } from "../../app/model.js";
 const require = createRequire(import.meta.url);
 const { _electron } = require("playwright");
 const here = join(dirname(fileURLToPath(import.meta.url)), ".."), shots = process.argv[2];
 const live = JSON.parse(readFileSync(join(here, "../scanner/tests/clearance-3844.json")));
 const profile = mkdtempSync(join(tmpdir(), "ps-app-")), packaged = process.argv[3];
-const start = () => _electron.launch({ executablePath: packaged || require("electron"), args: [...(packaged ? [] : [here]), "--no-sandbox", "--user-data-dir=" + profile], timeout: 30000 });
+const start = () => _electron.launch({ executablePath: packaged || require("electron"), args: [...(packaged ? [] : [here]), "--no-sandbox", "--user-data-dir=" + profile], env: { ...process.env, PENNYSCOPE_TEST: "1" }, timeout: 30000 });
 const errors = [];
 
 async function standIns(app) {
@@ -110,6 +112,26 @@ await shot("app-deals");
 await page.click('[data-act="phone"]'); await page.fill("#siteAddress", "https://deals.example"); await page.click("#siteForm button");
 await page.waitForSelector(".qr svg"); assert.match(await page.getAttribute("[data-copy]", "data-copy"), /^https:\/\/deals\.example\/#d=/); await shot("app-phone");
 await page.click('[data-act="close"]');
+// The automatic phone page: one setup, then a scan updates it with no click.
+await app.evaluate(({ session }, source) => {
+  const v = globalThis.__vercel = (0, eval)("(" + source + ")")(process.getBuiltinModule("node:crypto").createHash);
+  session.defaultSession.protocol.handle("https", async r => v.fetch(r.url, { method: r.method, headers: Object.fromEntries(r.headers), body: Buffer.from(await r.arrayBuffer()) }));
+}, standInVercel.toString());
+const online = () => app.evaluate(() => globalThis.__vercel.sites["pennies.vercel.app"].files["deals.json"] || "");
+await page.click('#nav a[href="#scan"]'); await page.click('#main [data-act="phonesetup"]');
+await page.fill("#ph-site", "https://other.vercel.app"); await page.fill("#ph-key", "vcp_test_key_0123456789abcdef"); await page.click("#phoneForm button");
+await page.waitForFunction(() => /nothing was changed there/.test(document.querySelector("#ph-out")?.textContent)); await shot("app-phone-setup");
+await page.fill("#ph-site", "https://pennies.vercel.app"); await page.fill("#ph-key", "vcp_test_key_0123456789abcdef"); await page.click("#phoneForm button");
+await page.waitForSelector(".qr svg"); await shot("app-phone-code");
+const link = new URL(await page.getAttribute("[data-copy]", "data-copy")); assert.equal(link.origin, "https://pennies.vercel.app");
+const firstSent = await online(), opened = await unlock(JSON.parse(firstSent), link.searchParams.get("k"));
+assert(opened.rows.length > 10); assert(opened.rows.some(r => r.stage === "left_list" || r.stage === "price_gone"), "the vanished item goes along");
+await page.click('[data-act="close"]'); await ask({ action: "runNow", type: "clearance" }); await done("clearance", 3);
+for (let i = 0; i < 50 && await online() === firstSent; i++) await page.waitForTimeout(200);
+assert.notEqual(await online(), firstSent, "a finished scan updates the phone by itself");
+await page.waitForFunction(() => /Up to date/.test(document.querySelector("main").textContent)); await shot("app-phone-on");
+await page.click('[data-act="phoneoff"]'); await page.waitForSelector('#main [data-act="phonesetup"]'); assert.equal(await online(), "");
+await page.click('#nav a[href="#deals"]'); await page.waitForSelector("[data-trip]");
 await page.locator("[data-trip]").first().click();
 await page.click('#nav a[href="#trip"]');
 await page.click('[data-result="confirmed"]');

@@ -1,6 +1,6 @@
 import { SITE } from "./config.js";
 import { STARTER, parsePennyText, mergeLists } from "./lists.js";
-import { RETAILER, cleanExport, mergeRows, keyOf, pct, money, linkOf, ago, isSignal, compare, packRows, unpackRows, readNumber, miles } from "./model.js";
+import { RETAILER, cleanExport, mergeRows, keyOf, pct, money, linkOf, ago, isSignal, compare, packRows, unpackRows, unlock, readNumber, miles } from "./model.js";
 
 const desktop = window.pennyscopeApp || null;
 const plans = desktop ? await import("/scanner/schedule.js") : null;
@@ -9,17 +9,27 @@ const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": 
 const KEY = "pennyscope.v1", INBOX = "pennyscope.inbox";
 const RESULTS = { confirmed: "Rang as a penny", rang_normal: "Rang at a normal price", not_found: "Not found" };
 
+// A phone opened through the private link keeps that link's key and reads the
+// deals the desktop program publishes next to this page.
+const LINK = "pennyscope.link";
+let linkKey = "";
+if (!desktop) {
+  const k = new URLSearchParams(location.search).get("k") || "";
+  try { if (/^[\w-]{43}$/.test(k)) localStorage.setItem(LINK, k); linkKey = localStorage.getItem(LINK) || ""; } catch { linkKey = k; }
+  // With a manifest, a home screen icon would open the plain address without the key.
+  if (!linkKey) document.head.insertAdjacentHTML("beforeend", '<link rel="manifest" href="manifest.webmanifest">');
+}
 const db = { rows: [], stores: {}, lists: STARTER.map(e => ({ ...e })), at: "", trip: {}, results: {}, zip: "", radius: 25 };
 try { Object.assign(db, JSON.parse(localStorage.getItem(KEY) || "{}")); } catch { /* start empty */ }
 function save() {
-  try { localStorage.setItem(KEY, JSON.stringify(desktop ? { ...db, rows: [], lists: [] } : db)); }
+  try { localStorage.setItem(KEY, JSON.stringify(desktop || linkKey ? { ...db, rows: [], lists: [], at: "" } : db)); }
   catch { toast("This browser is out of storage space, so the change was not saved."); }
 }
-const ui = { retailer: "", store: "", min: 50, signal: false, shelf: false, q: "", sort: "best", shown: 60, code: "", status: null, settings: null, zipError: "" };
+const ui = { retailer: "", store: "", min: 50, signal: false, shelf: false, q: "", sort: "best", shown: 60, code: "", status: null, settings: null, phone: null, linkError: "", zipError: "" };
 let directory = null, zips = null, scanTimer = null;
 
 const VIEWS = [...(desktop ? [["scan", "Scan"]] : []), ["deals", "Deals"], ["list", "Penny list"], ["check", "Check"], ["trip", "Trip"], ["stores", "Stores"], ["learn", "Learn"]];
-const view = () => { const v = location.hash.slice(1).split("?")[0]; return VIEWS.some(x => x[0] === v) ? v : desktop ? (db.rows.length ? "deals" : "scan") : db.rows.length ? "deals" : "list"; };
+const view = () => { const v = location.hash.slice(1).split("?")[0]; return VIEWS.some(x => x[0] === v) ? v : desktop ? (db.rows.length ? "deals" : "scan") : db.rows.length || linkKey ? "deals" : "list"; };
 
 let toastTimer;
 function toast(text) { $("#toast").textContent = text; $("#toast").classList.add("on"); clearTimeout(toastTimer); toastTimer = setTimeout(() => $("#toast").classList.remove("on"), 5000); }
@@ -47,17 +57,17 @@ async function nearby(zip, radius) {
 
 /* ---------- pieces ---------- */
 const SCANS = { deep: "Home Depot deep scan", morning: "all Home Depot SKUs", clearance: "Home Depot clearance", lowes: "Lowe's", "lowes-deep": "deep Lowe's scan", discovery: "new SKU search", watch: "watchlist" };
-const WORD = { cent: "Penny price listed", penny: "On shelf, no price", price_gone: "Price disappeared", dollar: "Under $2, was $50+" };
+const WORD = { cent: "Penny price listed", penny: "On shelf, no price", price_gone: "Price disappeared", left_list: "Left the clearance list", dollar: "Under $2, was $50+" };
 function tag(x) {
-  const main = x.stage === "price_gone" || x.stage === "penny" || x.now == null ? "1¢?" : money(x.now);
+  const main = x.now != null ? money(x.now) : isSignal(x) ? "1¢?" : "No price";
   return `<div class="tag${isSignal(x) ? " hot" : ""}"><b${main.length > 7 ? ' class="long"' : ""}>${esc(main)}</b><small>${x.unit && x.now != null ? "per " + esc(x.unit) : x.price ? "was " + money(x.price) : "&nbsp;"}</small></div>`;
 }
 function card(x) {
   const key = keyOf(x), on = db.trip[key], off = pct(x);
   const why = WORD[x.stage] || (off ? off + "% off" : "Clearance");
-  const facts = [x.aisle ? "Aisle " + x.aisle.replace(/^aisle\s*/i, "") : "", x.stock != null ? x.stock + " on shelf" : "", x.stage === "price_gone" && x.last ? "last " + money(x.last) : "", "seen " + ago(x.at)].filter(Boolean);
+  const facts = [x.aisle ? "Aisle " + x.aisle.replace(/^aisle\s*/i, "") : "", x.stock != null ? x.stock + " on shelf" : "", x.now == null && x.last ? "last " + money(x.last) : "", "seen " + ago(x.at)].filter(Boolean);
   return `<li class="deal">${tag(x)}<div class="body"><p class="why">${esc(why)}</p><h3>${esc(x.name || "Item " + x.sku)}</h3>
-    <p class="facts">${RETAILER[x.r]} ${esc(storeName(x.store))} · ${esc(facts.join(" · "))}</p>
+    <p class="facts">${RETAILER[x.r]} ${esc(storeName(x.store))} · ${esc(facts.join(" · "))}</p>${isSignal(x) && x.why ? `<p class="clues">${esc(x.why[0].toUpperCase() + x.why.slice(1))}.</p>` : ""}
     <p class="links"><span class="num">${x.r === "lowes" ? "Item" : "SKU"} ${esc(x.sku)}</span><a href="${esc(linkOf(x))}" target="_blank" rel="noreferrer">Open page</a>
     <button data-trip="${esc(key)}" aria-pressed="${!!on}">${on ? "On trip" : "Add to trip"}</button></p></div></li>`;
 }
@@ -116,6 +126,7 @@ async function savePlans(schedule) { await saveSettings({ schedule }); if ($("#d
 /* ---------- views ---------- */
 const views = {
   deals() {
+    if (!db.rows.length && linkKey) return `<h1>${ui.linkError ? "Deals not loaded" : "Loading your deals"}</h1>${ui.linkError ? `<p class="lead">${esc(ui.linkError)}</p><p><button class="button" data-act="pull">Try again</button></p>` : ""}`;
     if (!db.rows.length) return desktop
       ? `<h1>No deals yet</h1><p class="lead">Start a scan and the finds appear here while it works through your stores.</p><p><a class="button" href="#scan">Go to Scan</a></p>`
       : `<h1>Your deals go here</h1><p class="lead">The PennyScope program for Windows scans both retailers from your computer. Its phone link opens the finds on this page.</p>
@@ -123,7 +134,8 @@ const views = {
         <p class="hint">A web page cannot scan by itself. Browsers stop one site from reading another, and both retailers turn away cloud servers.</p>`;
     const rows = filtered(), signals = rows.filter(isSignal).length, stores = [...new Set(db.rows.map(x => x.store))].sort();
     return `<div class="head"><h1>${rows.length} deal${rows.length === 1 ? "" : "s"}${signals ? `, ${signals} penny lead${signals === 1 ? "" : "s"}` : ""}</h1>
-      <div class="row"><button class="button" data-act="phone"${rows.length ? "" : " disabled"}>Send to phone</button><button class="button quiet" data-act="more">File</button></div></div>
+      <div class="row">${linkKey ? "" : `<button class="button" data-act="phone"${rows.length ? "" : " disabled"}>${ui.phone && ui.phone.on ? "On your phone" : "Send to phone"}</button>`}<button class="button quiet" data-act="more">File</button></div></div>
+      ${linkKey ? freshness() : ""}
       <form class="filters">
         <input type="search" id="f-q" aria-label="Search deals" placeholder="Search name or number" value="${esc(ui.q)}">
         <select id="f-retailer" aria-label="Retailer">${option("", "Both retailers", ui.retailer)}${option("homedepot", "Home Depot", ui.retailer)}${option("lowes", "Lowe's", ui.retailer)}</select>
@@ -139,31 +151,38 @@ const views = {
   },
 
   list() {
-    const q = ui.q.trim().toLowerCase(), seen = new Map();
-    for (const x of db.rows) { const k = x.r + "|" + x.sku; seen.set(k, [...(seen.get(k) || []), x]); }
-    const reported = db.lists.map(e => ({ ...e, local: seen.get(e.key) || [] }));
-    const known = new Set(reported.map(e => e.key));
-    for (const [k, local] of seen) if (!known.has(k) && local.some(isSignal)) reported.push({ key: k, retailer: local[0].r, id: local[0].sku, name: local[0].name, day: "", found: true, local });
-    const rank = e => e.local.some(isSignal) ? 2 : e.local.length ? 1 : 0;
-    const rows = reported.filter(e => (!ui.retailer || e.retailer === ui.retailer) && (!q || String(e.name).toLowerCase().includes(q) || e.id.includes(q.replaceAll("-", ""))))
-      .sort((a, b) => rank(b) - rank(a) || String(b.day || "").localeCompare(String(a.day || "")));
-    return `<div class="head"><h1>Penny list</h1><div class="row"><button class="button" data-act="paste">Add a list</button></div></div>
-      <p class="lead">Items being pulled can ring up at 1¢ at Home Depot, and shoppers report 2¢ at Lowe's. Each entry was reported at some store. Check yours before you drive.</p>
+    const q = ui.q.trim().toLowerCase(), seen = new Map(), named = (name, id) => !q || String(name).toLowerCase().includes(q) || id.includes(q.replaceAll("-", ""));
+    for (const x of db.rows) if (!ui.retailer || x.r === ui.retailer) { const k = x.r + "|" + x.sku; seen.set(k, [...(seen.get(k) || []), x]); }
+    const reported = new Map(db.lists.map(e => [e.key, e]));
+    const groups = [...seen].map(([key, local]) => ({ key, local: local.sort((a, b) => b.clue - a.clue), top: local.reduce((a, b) => b.clue > a.clue ? b : a) })).filter(g => named(g.top.name, g.top.sku)).sort((a, b) => b.top.clue - a.top.clue);
+    const leads = groups.filter(g => g.local.some(isSignal)), led = new Set(leads.map(g => g.key));
+    const close = groups.filter(g => !led.has(g.key) && g.top.clue > 0 && ["dollar", "90", "75", "left_list"].includes(g.top.stage));
+    const rest = db.lists.filter(e => !led.has(e.key) && (!ui.retailer || e.retailer === ui.retailer) && named(e.name, e.id)).sort((a, b) => String(b.day || "").localeCompare(String(a.day || "")));
+    const at = x => `${esc(storeName(x.store))}: ${esc(x.now != null ? money(x.now) : x.last ? "was " + money(x.last) : WORD[x.stage] || money(x.price))}${x.stock != null ? ", " + x.stock + " on shelf" : ""}${x.aisle ? ", aisle " + esc(x.aisle.replace(/^aisle\s*/i, "")) : ""}, ${ago(x.at)}`;
+    const group = ({ key, local, top }) => `<li class="deal">${tag(top)}<div class="body"><p class="why">${esc(WORD[top.stage] || pct(top) + "% off")}${top.clue ? `<span class="score">Score ${top.clue}</span>` : ""}</p><h3>${esc(top.name || "Item " + top.sku)}</h3>
+      <p class="clues">${esc(top.why ? top.why[0].toUpperCase() + top.why.slice(1) + "." : "")}</p><p class="facts">${local.slice(0, 6).map(at).join("<br>")}${local.length > 6 ? `<br>and ${local.length - 6} more stores` : ""}</p>
+      <p class="links"><span class="num">${top.r === "lowes" ? "Item" : "SKU"} ${esc(top.sku)}</span><a href="${esc(linkOf(top))}" target="_blank" rel="noreferrer">Open page</a><button data-trip="${esc(keyOf(top))}" aria-pressed="${!!db.trip[keyOf(top)]}">${db.trip[keyOf(top)] ? "On trip" : "Add to trip"}</button></p></div></li>`;
+    return `<div class="head"><h1>Penny list</h1>${linkKey ? "" : `<div class="row"><button class="button" data-act="paste">Add a list</button></div>`}</div>
+      <p class="lead">Neither store shows a pulled item at 1¢ or 2¢ online. Your scans follow the trail instead: deep markdowns, then a price that vanishes. More clues, higher score. Only the register knows.</p>
       <form class="filters"><input type="search" id="f-q" aria-label="Search the list" placeholder="Search name or number" value="${esc(ui.q)}">
       <select id="f-retailer" aria-label="Retailer">${option("", "Both retailers", ui.retailer)}${option("homedepot", "Home Depot, 1¢", ui.retailer)}${option("lowes", "Lowe's, 2¢", ui.retailer)}</select></form>
-      <ul class="deals">${rows.slice(0, 300).map(e => {
-        const url = e.retailer === "lowes" ? "https://www.lowes.com/search?searchTerm=" + e.id : "https://www.homedepot.com/s/" + e.id;
-        const src = /^https:\/\//.test(e.source || "") ? `<a href="${esc(e.source)}" target="_blank" rel="noreferrer">${esc(new URL(e.source).hostname.replace("www.", ""))}</a>` : e.found ? "your scans" : "your list";
-        return `<li class="deal"><div class="tag${rank(e) === 2 ? " hot" : ""}"><b>${e.retailer === "lowes" ? "2¢" : "1¢"}</b><small>${e.found ? "lead" : "reported"}</small></div><div class="body">
-          <p class="why">${rank(e) === 2 ? "Signal at your store" : e.local.length ? "Checked, no signal" : RETAILER[e.retailer]}</p><h3>${esc(e.name || "Item " + e.id)}</h3>
-          <p class="facts">${e.day ? "Reported " + esc(e.day) + " by " : "From "}${src}${e.local.slice(0, 4).map(x => `<br>${esc(storeName(x.store))}: ${esc(WORD[x.stage] || money(x.now ?? x.price))}${x.stock != null ? ", " + x.stock + " on shelf" : ""}`).join("")}</p>
-          <p class="links"><span class="num">${e.retailer === "lowes" ? "Item" : "SKU"} ${esc(e.id)}</span><a href="${url}" target="_blank" rel="noreferrer">Check price</a>${e.found ? "" : `<button data-drop="${esc(e.key)}">Remove</button>`}</p></div></li>`;
-      }).join("") || `<li class="empty">Nothing matches.</li>`}</ul>
-      <h2>Public lists to copy from</h2>
-      <p>Open one, copy the items you want, then use Add a list. Some of these sites do not allow automatic collection, so PennyScope never does it for you.</p>
-      <ul class="plain"><li><a href="https://clearancefinds.com/alerts/lowes-penny-list-december-2026/" target="_blank" rel="noreferrer">ClearanceFinds, Lowe's 2¢ items</a></li>
+      <h2>Check these first</h2>${leads.length ? `<ul class="deals">${leads.slice(0, 200).map(group).join("")}</ul>` : `<p class="empty">No item shows enough clues right now. ${db.rows.length ? "They appear when a marked-down item loses its price, which takes at least two scans to see." : "Scan first."}</p>`}
+      ${close.length ? `<h2>Close to a penny</h2><p>Deep markdowns that can be next. Every scan follows them.</p><ul class="deals">${close.slice(0, ui.shown).map(group).join("")}</ul>${close.length > ui.shown ? `<p><button class="button quiet" data-act="showmore">Show ${Math.min(60, close.length - ui.shown)} more</button></p>` : ""}` : ""}
+      <h2>Reported by shoppers</h2><p>Seen at a penny price at some store, not necessarily yours. Your scans check each one at your stores.</p>
+      <ul class="deals">${rest.slice(0, 300).map(e => {
+        const url = e.retailer === "lowes" ? "https://www.lowes.com/search?searchTerm=" + e.id : "https://www.homedepot.com/s/" + e.id, local = seen.get(e.key) || [];
+        const src = /^https:\/\//.test(e.source || "") ? `<a href="${esc(e.source)}" target="_blank" rel="noreferrer">${esc(new URL(e.source).hostname.replace("www.", ""))}</a>` : "your list";
+        return `<li class="deal"><div class="tag"><b>${e.retailer === "lowes" ? "2¢" : "1¢"}</b><small>reported</small></div><div class="body">
+          <p class="why">${RETAILER[e.retailer]}</p><h3>${esc(e.name || "Item " + e.id)}</h3>
+          <p class="facts">${e.day ? "Reported " + esc(e.day) + " by " : "From "}${src}${local.slice(0, 4).map(x => "<br>" + at(x)).join("")}</p>
+          <p class="links"><span class="num">${e.retailer === "lowes" ? "Item" : "SKU"} ${esc(e.id)}</span><a href="${url}" target="_blank" rel="noreferrer">Check price</a>${linkKey ? "" : `<button data-drop="${esc(e.key)}">Remove</button>`}</p></div></li>`;
+      }).join("") || `<li class="empty">${ui.retailer === "homedepot" ? "No Home Depot reports yet. Copy one from a page below and press Add a list." : "Nothing matches."}</li>`}</ul>
+      ${linkKey ? "" : `<h2>Public lists to copy from</h2>
+      <p>Open one, copy the items you want, then press Add a list. These sites do not allow automatic collection, so PennyScope never does it for you.</p>
+      <ul class="plain"><li><a href="https://www.pennycentral.com/penny-list" target="_blank" rel="noreferrer">PennyCentral, Home Depot 1¢ items</a></li>
+      <li><a href="https://scouter.app/penny-list" target="_blank" rel="noreferrer">Scouter, Home Depot 1¢ items</a></li>
       <li><a href="https://pennypinchinmom.com/home-depot-penny-list/" target="_blank" rel="noreferrer">Penny Pinchin' Mom, Home Depot 1¢ items</a></li>
-      <li><a href="https://www.pennyrecon.com/" target="_blank" rel="noreferrer">Penny Recon, shopper reports</a></li></ul>`;
+      <li><a href="https://clearancefinds.com/alerts/lowes-penny-list-december-2026/" target="_blank" rel="noreferrer">ClearanceFinds, Lowe's 2¢ items</a></li></ul>`}`;
   },
 
   check() {
@@ -220,6 +239,7 @@ const views = {
       ${scheduleHtml(s, c)}
       <div class="columns"><section><h2>Your area</h2><form id="areaForm" class="checkbox"><input id="azip" inputmode="numeric" maxlength="5" pattern="[0-9]{5}" aria-label="ZIP code" value="${esc(c.zip)}" required>
         <select id="aradius" aria-label="Distance">${[5, 10, 15, 25, 35, 50, 75, 100].map(n => option(n, n + " miles", c.radius)).join("")}</select><button class="button">Save</button></form><div id="area"></div></section>
+      ${phoneHtml()}
       <section><h2>This computer</h2><label><input type="checkbox" id="auto"${ui.auto ? " checked" : ""}> Start with this computer</label>
         <p class="hint">Closing the window keeps scans going in the tray. The computer has to be awake. A scan missed while it slept runs when it wakes.</p></section>
       <section><h2>Retailer windows</h2><p>The scanner reads normal store pages in the background. Open one to pick your Lowe's store, sign in, or see why a scan stopped.</p>
@@ -268,6 +288,31 @@ function take(data, label) {
   if (label) toast(label + " " + data.rows.length + " deals.");
   return true;
 }
+/* ---------- deals from the owner's computer ---------- */
+function freshness() {
+  const hours = (Date.now() - Date.parse(db.at)) / 3600000;
+  return `<p id="fresh" class="${hours > 24 ? "warn" : "hint"}">Sent by your computer ${esc(ago(db.at))}.${hours > 24 ? " Check that it is on and PennyScope is running." : " This page updates by itself."}</p>`;
+}
+let pulling = false;
+async function pull() {
+  if (!linkKey || pulling) return;
+  pulling = true;
+  const before = ui.linkError + db.at, first = !db.rows.length;
+  try {
+    const res = await fetch("deals.json", { cache: "no-cache" });
+    if (!res.ok) throw Error(res.status === 404 ? "Your computer has not sent any deals yet." : "The deals could not be loaded.");
+    const file = await res.json();
+    if (file.at !== db.at) {
+      const data = await unlock(file, linkKey).catch(() => null);
+      if (!data) throw Error("This link is out of date. On your computer, open Scan, press Show phone code and scan it again.");
+      db.rows = data.rows; db.stores = data.stores; db.lists = data.lists; db.at = file.at; save();
+    }
+    ui.linkError = "";
+  } catch (e) { ui.linkError = e instanceof TypeError ? "No connection. Try again when you have signal." : e.message; if (db.rows.length) toast(ui.linkError); }
+  finally { pulling = false; }
+  if (!first && before === ui.linkError + db.at) { const p = $("#fresh"); if (p) p.outerHTML = freshness(); return; }
+  if (!/INPUT|SELECT/.test(document.activeElement?.tagName || "") && !$("#dialog").open) draw(drawn === view() && db.rows.length > 0);
+}
 function inbox() {
   try { const raw = localStorage.getItem(INBOX); if (!raw) return; localStorage.removeItem(INBOX); if (take(cleanExport(JSON.parse(raw)), "Received")) draw(); } catch { toast("The incoming deals could not be read."); }
 }
@@ -285,17 +330,40 @@ function saveFile(name, text, type) {
 function dialog(html) {
   const d = $("#dialog"); d.innerHTML = html + `<button class="close" data-act="close" aria-label="Close">Close</button>`; if (!d.open) d.showModal(); return d;
 }
+async function phoneCode() {
+  const { default: qrcode } = await import("./vendor/qrcode.mjs"), p = ui.phone, qr = qrcode(0, "M");
+  qr.addData(p.link); qr.make();
+  dialog(`<h2>Your deals on your phone</h2><div class="qr">${qr.createSvgTag({ cellSize: 4, margin: 8, scalable: true })}</div>
+    <ol><li>Point your phone's camera at the code and open the link.</li><li>Add that page to your home screen. On iPhone: Share, then Add to Home Screen. On Android: the menu, then Add to Home screen.</li><li>From now on, open that icon. New deals are already there.</li></ol>
+    <div class="row"><button class="button" data-copy="${esc(p.link)}">Copy the link</button></div><p class="hint">You only scan this once per phone. Anyone with the link can see your deals, so share it only with people you trust.</p>`);
+}
+function phoneSetup(error = "", site = "") {
+  dialog(`<h2>Automatic phone page</h2><p>After every scan, PennyScope updates your own Vercel site. You need a key that lets it do that.</p>
+    <ol><li>Open <a href="https://vercel.com/account/tokens" target="_blank" rel="noreferrer">vercel.com/account/tokens</a> and sign in.</li><li>Name the key PennyScope. Under Scope, pick your PennyScope project only. Pick the longest expiration.</li><li>Press Create and copy the key. Vercel shows it once.</li><li>Paste it here. Never send it to anyone.</li></ol>
+    <form id="phoneForm"><label class="wide">Your site's address <input id="ph-site" type="url" required placeholder="https://your-site.vercel.app" value="${esc(site || (ui.settings && ui.settings.siteUrl) || "")}"></label>
+    <label class="wide">Vercel key <input id="ph-key" type="password" required autocomplete="off" spellcheck="false"></label>
+    <p id="ph-out" role="status" class="${error ? "warn" : ""}">${esc(error)}</p><button class="button">Connect</button></form>
+    <p class="hint">This replaces the page at that address with the newest PennyScope page. Deals are locked so only your private link opens them. The key stays on this computer.</p>`);
+}
+function phoneHtml() {
+  const p = ui.phone;
+  if (!p) return "";
+  if (!p.on) return `<section><h2>Your phone</h2><p>Have every scan show up on your phone by itself.</p><div class="row"><button class="button" data-act="phonesetup">Set up automatic phone page</button></div></section>`;
+  const text = p.busy ? (p.phase || "Sending") + "." : p.error ? "Last update failed. " + p.error : p.waiting ? "New deals go out within 15 minutes." : "Up to date. Sent " + ago(new Date(p.at).toISOString()) + ".";
+  return `<section><h2>Your phone</h2><p class="${p.error && !p.busy ? "warn" : ""}">${esc(text)}</p><div class="row"><button class="button" data-act="phonecode">Show phone code</button><button class="button quiet" data-act="phonenow"${p.busy ? " disabled" : ""}>Update now</button><button class="button quiet" data-act="phoneoff"${p.busy ? " disabled" : ""}>Turn off</button></div></section>`;
+}
+const exported = async () => { const out = await desktop.sendMessage({ action: "siteExport" }); if (!out || !out.ok) throw Error("The scanner is still starting. Try again in a moment."); return out.data; };
 async function phone(rows) {
   const base = desktop ? (ui.settings && ui.settings.siteUrl) || SITE : location.origin + location.pathname;
   const address = `<form id="siteForm" class="checkbox"><input id="siteAddress" type="url" required aria-label="Your PennyScope web address" placeholder="https://your-site.vercel.app" value="${esc(base)}"><button class="button${base ? " quiet" : ""}">Save</button></form>`;
-  if (!base) { dialog(`<h2>Send to phone</h2><p>Enter the web address of your own PennyScope page. Your phone opens the deals there.</p>${address}`); return; }
+  if (!base) { dialog(`<h2>Send to phone</h2><p>Enter the web address of your own PennyScope page. Your phone opens the deals there.</p>${address}${desktop ? `<p><button class="button quiet" data-act="phonesetup">Make it automatic instead</button></p>` : ""}`); return; }
   const { default: qrcode } = await import("./vendor/qrcode.mjs");
   const link = base + "#d=" + await packRows(rows.slice(0, 250), db.stores);
   let few = Math.min(rows.length, 40), short = "";
   while (few && (short = base + "#d=" + await packRows(rows.slice(0, few).map(x => ({ ...x, item: "" })), {}, 26)).length > 1150) few--;
   const qr = qrcode(0, "L"); qr.addData(short); qr.make();
   dialog(`<h2>Send to phone</h2><div class="qr">${qr.createSvgTag({ cellSize: 4, margin: 8, scalable: true })}</div><p>Scan with your phone's camera for the top ${few} deal${few === 1 ? "" : "s"}.${rows.length > few ? ` The link holds ${Math.min(rows.length, 250)}.` : ""}</p>
-    <div class="row"><button class="button" data-copy="${esc(link)}">Copy the link</button></div><p class="hint">The deals are inside the link itself. Nothing is uploaded.</p>${desktop ? `<details><summary>Change web address</summary>${address}</details>` : ""}`);
+    <div class="row"><button class="button" data-copy="${esc(link)}">Copy the link</button></div><p class="hint">The deals are inside the link itself. Nothing is uploaded.</p>${desktop && !(ui.phone && ui.phone.on) ? `<p><button class="button quiet" data-act="phonesetup">Make it automatic instead</button></p>` : ""}${desktop ? `<details><summary>Change web address</summary>${address}</details>` : ""}`);
 }
 
 /* ---------- camera ---------- */
@@ -321,13 +389,13 @@ async function refresh(force) {
   const s = await desktop.sendMessage({ action: "getStatus" }).catch(() => null);
   if (!s || !s.ok) return;
   const done = s.lastRun && s.lastRun.id, grew = done !== lastRun || force;
-  ui.status = s; ui.settings = s.settings;
+  ui.status = s; ui.settings = s.settings; ui.phone = await desktop.call("phoneStatus").catch(() => null);
   if (grew || (s.running && Date.now() - refresh.at > 20000)) {
     lastRun = done; refresh.at = Date.now();
     const out = await desktop.sendMessage({ action: "siteExport" }).catch(() => null);
     if (out && out.ok) { take(cleanExport(out.data)); if (view() !== "scan" && !(document.activeElement && /INPUT|SELECT/.test(document.activeElement.tagName))) draw(); }
   }
-  const text = JSON.stringify([s.progress.text, s.running, s.paused, s.queue, done, s.alarms, s.checkpoint && s.checkpoint.status, !!s.lowesPlan]);
+  const text = JSON.stringify([s.progress.text, s.running, s.paused, s.queue, done, s.alarms, s.checkpoint && s.checkpoint.status, !!s.lowesPlan, ui.phone]);
   $("#strip").hidden = !s.running; $("#strip").textContent = s.running ? s.progress.text : "";
   if (view() === "scan" && text !== lastText && !$("#areaForm")?.contains(document.activeElement)) draw();
   lastText = text;
@@ -349,7 +417,17 @@ async function saveLists(list) {
 /* ---------- events ---------- */
 const acts = {
   showmore() { ui.shown += 60; draw(); }, close() { $("#dialog").close(); }, camera,
-  phone: () => phone(filtered()),
+  phone: () => ui.phone && ui.phone.on ? phoneCode() : phone(filtered()),
+  pull, phonecode: phoneCode, phonesetup: () => phoneSetup(),
+  async phonenow() {
+    const job = desktop.call("phoneUpdate", await exported()); await refresh();
+    const out = await job.catch(e => ({ ok: false, reason: e.message })); await refresh(); toast(out.ok ? "Your phone page is up to date." : out.reason);
+  },
+  async phoneoff() {
+    toast("Turning off. This can take a minute.");
+    const out = await desktop.call("phoneOff"); await refresh();
+    toast(out.removed ? "Turned off. Your deals were taken off the site." : "Turned off. The last deals stay on the site, locked. You can delete the key at Vercel.");
+  },
   phonetrip: () => phone(Object.entries(db.trip).map(([k, v]) => db.rows.find(r => keyOf(r) === k) || v).filter(x => x && x.sku).sort(compare("aisle"))),
   cleartrip() { db.trip = {}; save(); draw(); },
   more() { dialog(`<h2>Deals file</h2><p>Move deals between devices, or keep a copy.</p><div class="row"><button class="button" data-act="savejson">Save deals file</button><button class="button quiet" data-act="savecsv">Save as CSV</button>${desktop ? "" : `<button class="button quiet" data-act="import">Open a deals file</button><button class="button quiet" data-act="wipe">Remove all deals</button>`}</div>`); },
@@ -425,6 +503,13 @@ document.addEventListener("submit", async e => {
     if (draft.isNew && list.length >= plans.MAX_ENTRIES) return toast("You can have up to " + plans.MAX_ENTRIES + " automatic scans.");
     await savePlans(draft.isNew ? [...list, clean] : list.map(e => e.id === clean.id ? clean : e)); toast("Schedule saved.");
   }
+  if (id === "phoneForm") {
+    const site = $("#ph-site").value, key = $("#ph-key").value, button = $("#phoneForm button");
+    button.disabled = true; $("#ph-out").className = ""; $("#ph-out").textContent = "Connecting and sending your deals. This can take a minute or two.";
+    try { ui.phone = await desktop.call("phoneConnect", { site, key, payload: await exported() }); await saveSettings({ siteUrl: ui.phone.site }); await refresh(); draw(true); await phoneCode(); }
+    catch (e2) { phoneSetup(e2.message, site); }
+    return;
+  }
   if (id === "siteForm") {
     core = core || await import("/scanner/core.js");
     const siteUrl = core.cleanSiteUrl($("#siteAddress").value);
@@ -442,11 +527,16 @@ addEventListener("pennyscope-inbox", inbox);
 addEventListener("storage", e => { if (e.key === INBOX) inbox(); });
 
 await readLink();
-inbox();
+if (!linkKey) inbox();
 draw();
 loadDirectory().then(() => { if (["deals", "list", "trip"].includes(view())) draw(true); }).catch(() => {});
 if (desktop) {
   ui.auto = await desktop.call("getAutoStart").catch(() => false);
   await refresh(true); if (!location.hash) draw();
   setInterval(refresh, 2000);
-} else if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
+} else if (linkKey) {
+  await pull();
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) pull(); });
+  setInterval(() => { if (!document.hidden) pull(); }, 300000);
+}
+if (!desktop && "serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});

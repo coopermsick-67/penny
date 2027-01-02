@@ -1,5 +1,7 @@
 // Plain functions behind the interface. No page access here, so they can be tested.
-export const STAGES = ["clearance", "25", "50", "75", "90", "dollar", "price_gone", "penny", "cent"];
+export const STAGES = ["clearance", "25", "50", "75", "90", "dollar", "left_list", "price_gone", "penny", "cent"];
+// The order inside phone links. Only ever add to the end, or older links change meaning.
+const WIRE = ["clearance", "25", "50", "75", "90", "dollar", "price_gone", "penny", "cent", "left_list"];
 export const SIGNALS = ["price_gone", "penny", "cent"];
 export const RETAILER = { homedepot: "Home Depot", lowes: "Lowe's" };
 const text = (v, n) => String(v ?? "").replace(/[\u0000-\u001f]/g, " ").trim().slice(0, n);
@@ -15,7 +17,7 @@ export function cleanRow(x) {
   let link = "";
   try { const u = new URL(x.link); if (u.protocol === "https:" && /(^|\.)(homedepot|lowes)\.com$/.test(u.hostname)) link = u.href; } catch { /* built from the number instead */ }
   return { r, store, sku, item: /^\d{6,12}$/.test(x.item) ? String(x.item) : "", name: text(x.name, 160), price: amount(x.price), now: amount(x.now), last: amount(x.last),
-    stage: x.stage, stock, aisle: text(x.aisle, 24), at: new Date(at).toISOString(), score: Number(x.score) || 0, unit: text(x.unit, 12), link };
+    stage: x.stage, stock, aisle: text(x.aisle, 24), at: new Date(at).toISOString(), score: Number(x.score) || 0, clue: Math.max(0, Math.min(100, Math.round(Number(x.clue) || 0))), why: text(x.why, 300), unit: text(x.unit, 12), link };
 }
 export const keyOf = x => x.store + "|" + x.sku;
 export function cleanExport(x) {
@@ -42,9 +44,10 @@ export function ago(at, now = Date.now()) {
   const m = Math.max(0, Math.round((now - Date.parse(at)) / 60000));
   return m < 1 ? "just now" : m < 60 ? m + " min ago" : m < 2880 ? Math.round(m / 60) + " h ago" : Math.round(m / 1440) + " days ago";
 }
-export const isSignal = x => SIGNALS.includes(x.stage);
+// Leaving the clearance list alone can simply mean sold out, so it needs more clues.
+export const isSignal = x => SIGNALS.includes(x.stage) || (x.stage === "left_list" && x.clue >= 50);
 export function compare(sort) {
-  const rank = x => isSignal(x) || x.stage === "dollar" ? STAGES.indexOf(x.stage) : 0;
+  const rank = x => x.stage === "cent" ? 300 : isSignal(x) ? 100 + (x.clue || 0) : x.stage === "dollar" ? 1 : 0;
   const save = x => x.now != null && x.price ? x.price - x.now : 0;
   const aisle = x => { const m = x.aisle.match(/\d+/); return m ? +m[0] : 9999; };
   return { best: (a, b) => rank(b) - rank(a) || pct(b) - pct(a) || (b.price || 0) - (a.price || 0),
@@ -60,15 +63,23 @@ const unb64 = s => Uint8Array.from(atob(s.replaceAll("-", "+").replaceAll("_", "
 const pipe = async (bytes, stream) => new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(stream)).arrayBuffer());
 export async function packRows(rows, names, nameLength = 60) {
   const stores = [...new Set(rows.map(x => x.store))];
-  const body = [1, stores.map(s => [s, names[s] || ""]), rows.map(x => [stores.indexOf(x.store), x.sku, x.item, x.name.slice(0, nameLength), x.price, x.now, x.last, STAGES.indexOf(x.stage), x.stock, x.aisle, Math.round(Date.parse(x.at) / 60000), x.unit])];
+  const body = [1, stores.map(s => [s, names[s] || ""]), rows.map(x => [stores.indexOf(x.store), x.sku, x.item, x.name.slice(0, nameLength), x.price, x.now, x.last, WIRE.indexOf(x.stage), x.stock, x.aisle, Math.round(Date.parse(x.at) / 60000), x.unit, x.clue || 0])];
   return b64(await pipe(new TextEncoder().encode(JSON.stringify(body)), new CompressionStream("deflate-raw")));
 }
 export async function unpackRows(code) {
   if (code.length > 400000) return null;
   const [version, stores, rows] = JSON.parse(new TextDecoder().decode(await pipe(unb64(code), new DecompressionStream("deflate-raw"))));
   if (version !== 1) return null;
-  return cleanExport({ format: "pennyscope-export-v1", stores: Object.fromEntries(stores), rows: rows.map(([s, sku, item, name, price, now, last, stage, stock, aisle, at, unit]) =>
-    ({ store: stores[s][0], r: stores[s][0].startsWith("L") ? "lowes" : "homedepot", sku, item, name, price, now, last, stage: STAGES[stage], stock, aisle, at: new Date(at * 60000).toISOString(), unit })) });
+  return cleanExport({ format: "pennyscope-export-v1", stores: Object.fromEntries(stores), rows: rows.map(([s, sku, item, name, price, now, last, stage, stock, aisle, at, unit, clue]) =>
+    ({ store: stores[s][0], r: stores[s][0].startsWith("L") ? "lowes" : "homedepot", sku, item, name, price, now, last, stage: WIRE[stage], stock, aisle, at: new Date(at * 60000).toISOString(), unit, clue })) });
+}
+
+// Opens the locked deals file the desktop program publishes (desktop/phone.cjs).
+export async function unlock(file, key) {
+  if (!file || file.v !== 1) return null;
+  const k = await crypto.subtle.importKey("raw", unb64(key), "AES-GCM", false, ["decrypt"]);
+  const zipped = await crypto.subtle.decrypt({ name: "AES-GCM", iv: unb64(file.iv) }, k, unb64(file.data));
+  return cleanExport(JSON.parse(new TextDecoder().decode(await pipe(new Uint8Array(zipped), new DecompressionStream("gzip")))));
 }
 
 // What a typed or scanned number could be.
